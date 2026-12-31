@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from birdevolve import db, evaluate
+from birdevolve import db, evaluate, failures
+from birdevolve.builtin_agent import MAX_PER_CATEGORY, Playbook
 from birdevolve.cli import feedback, main, read_records
 from birdevolve.data import db_file, load
 from birdevolve.llm import extract_sql
@@ -56,14 +57,53 @@ def test_lfs_pointer_is_rejected(data):
 
 
 def test_execution_feedback_never_contains_gold():
-    solved = {"sql": "SELECT 1", "trace": [{"ok": False, "empty": False}, {"ok": True, "empty": False}]}
-    wrong = {"correct": False, "why": "wrong result"}
+    solved = {"sql": "SELECT 1", "trace": [{"ok": False, "empty": False, "result": "ERROR: no such column: x"}, {"ok": True, "empty": False}]}
+    wrong = {"correct": False, "why": "wrong result", "category": "aggregation"}
     text = feedback("execution", solved, wrong, "SELECT secret")
     assert "secret" not in text and "unknown" in text
+    # The category derived from gold must not leak either.
+    assert "schema" in text and "aggregation" not in text
     solved["trace"].pop(0)
     # A wrong but executable answer must not be revealed as wrong.
     assert feedback("execution", solved, wrong, "SELECT secret") is None
     assert "SELECT secret" in feedback("gold", solved, wrong, "SELECT secret")
+
+
+@pytest.mark.parametrize("sql,category", [
+    ("SELECT name, id FROM hero WHERE height > 175", "output"),
+    ("SELECT name FROM hero WHERE publisher = 'Marvel'", "value_filter"),
+    ("SELECT name FROM hero WHERE id > 1", "schema"),
+    ("SELECT MAX(name) FROM hero WHERE height > 175", "aggregation"),
+    ("SELECT UPPER(name) || '!' FROM hero WHERE height > 175 -- note", "calculation"),
+    ("SELECT name FROM hero WHERE height > 190", "unclear"),
+    ("SELECT nme FROM hero", "schema"),
+    ("SELEC name FROM hero", "syntax"),
+    ("", "no_answer"),
+])
+def test_diagnose(data, sql, category):
+    gold = "SELECT name FROM hero WHERE height > 175;"
+    verdict = evaluate.score(hero(data), sql, gold)
+    assert failures.diagnose(hero(data), sql, gold, verdict["why"]) == category
+
+
+def test_diagnose_division_and_join(data):
+    gold = "SELECT CAST(SUM(height > 175) AS REAL) / COUNT(*) FROM hero"
+    assert failures.diagnose(hero(data), "SELECT COUNT(CASE WHEN height > 175 THEN 1 END) / COUNT(*) FROM hero",
+                             gold, "wrong result") == "calculation"
+    assert failures.diagnose(hero(data), "SELECT a.name FROM hero a LEFT JOIN hero b ON a.id = b.id + 1",
+                             "SELECT a.name FROM hero a JOIN hero b ON a.id = b.id + 1", "wrong result") == "join"
+
+
+def test_playbook_is_filed_by_category(tmp_path):
+    book = Playbook(tmp_path / "p.json")
+    book.apply([{"op": "add", "category": "join", "text": f"j{i}"} for i in range(MAX_PER_CATEGORY + 2)])
+    book.apply([{"op": "add", "category": "schema", "text": "s"}, {"op": "add", "category": "nope", "text": "x"},
+                {"op": "add", "text": "y"}, {"op": "replace", "id": 1, "text": "better"}, {"op": "remove", "id": 2}])
+    book = Playbook(tmp_path / "p.json")
+    assert len(book.lessons) == MAX_PER_CATEGORY
+    assert book.lessons[1] == {"category": "join", "text": "better"}
+    assert book.render().startswith("## schema\n[7] s\n## join\n[1] better")
+    assert book.render("schema") == "## schema\n[7] s"
 
 
 def run(data, tmp_path, server, name, *extra):
@@ -75,7 +115,7 @@ def test_builtin_repairs_learns_and_resumes(data, tmp_path, model_server):
     def reply(body):
         system, last = body["messages"][0]["content"], body["messages"][-1]["content"]
         if "maintain a playbook" in system:
-            return {"content": '[{"op":"add","text":"The table is called hero."}]'}
+            return {"content": '[{"op":"add","category":"schema","text":"The table is called hero."}]'}
         table = "hero" if "The table is called hero." in system or "no such table" in last else "heroes"
         return {"content": f"```sql\nSELECT COUNT(*) FROM {table}\n```"}
 
@@ -83,6 +123,7 @@ def test_builtin_repairs_learns_and_resumes(data, tmp_path, model_server):
     assert run(data, tmp_path, model_server, "a", "--learn", "execution") == 0
     records = read_records(tmp_path / "runs" / "a")
     assert len(records) == 6 and sum(r["correct"] for r in records) == 2
+    assert {r["category"] for r in records if not r["correct"]} <= {*failures.CATEGORIES, "unclear"}
     # Per database: the first question needs a repair, later ones profit from the lesson.
     assert sorted(r["attempts"] for r in records) == [1, 1, 1, 1, 2, 2]
     predictions = json.loads((tmp_path / "runs/a/predict_dev.json").read_text())

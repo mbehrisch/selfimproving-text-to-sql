@@ -109,7 +109,8 @@ class HermesAgent:
             "\nUse run_sql to test your query, then call submit_sql with the final one. "
             "Only a submitted query is scored.")
         if self.use_memory:
-            intro += "\nFirst apply your memory, and view any skill that fits this database or question."
+            intro += ("\nFirst apply your memory; its entries are marked with a failure category. When a query "
+                      "fails, view the skill sql-<category> for that kind of failure if you have it.")
         # Memory is already part of the prompt; the tool to change it is only given in reflect().
         reply = self._hermes(f"{intro}\n\n{prompts.task(question, evidence, schema)}",
                              ["bird", "skills"] if self.use_memory else ["bird"], ["submit_sql"])
@@ -135,8 +136,9 @@ class HermesAgent:
         reply = self._hermes(
             "You just worked on the text-to-SQL task below. Update what you know so that you do better "
             "next time.\n" + prompts.LESSON_RULES +
-            "\n- Put short facts in memory. Put a procedure or a longer set of notes in a skill, "
-            "and patch an existing skill when one fits.\n\n" + experience,
+            "\n\nPut short facts in memory and start each entry with its category in brackets, for example "
+            "'[value_filter] ...'. Put longer notes on a category in the skill named sql-<category> with "
+            "hyphens, for example sql-value-filter: create it if it is missing, otherwise patch it.\n\n" + experience,
             ["memory", "skills"], ["memory"])
         if reply["failed"]:
             raise InfraError(f"hermes reflect: {reply['error']}")

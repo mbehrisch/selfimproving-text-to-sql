@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import sqlite3
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
@@ -59,9 +59,17 @@ def summary(records: list[dict], total: int | None = None) -> str:
         if not r["correct"]:
             whys[r["why"].split(":")[0]] += 1
     lines.append("failures: " + (", ".join(f"{k}={v}" for k, v in sorted(whys.items())) or "none"))
+    kinds = _categories(records)
+    if kinds:
+        lines.append("failure categories (assigned by rules, approximate):")
+        lines += [f"  {name:<27} {n:5d}" for name, n in kinds.most_common()]
     if total is not None and len(records) < total:
         lines.append(f"INCOMPLETE: {len(records)} of {total} questions done; not a benchmark score yet")
     return "\n".join(lines)
+
+
+def _categories(records: list[dict]) -> Counter:
+    return Counter(r["category"] for r in records if not r["correct"] and r.get("category"))
 
 
 def compare(a: list[dict], b: list[dict]) -> str:
@@ -77,8 +85,12 @@ def compare(a: list[dict], b: list[dict]) -> str:
     tail = sum(math.comb(n, k) for k in range(min(gained, lost) + 1))
     p = min(1.0, 2 * tail / 2**n)
     acc = [100 * sum(d[q] for q in shared) / len(shared) for d in (left, right)]
+    kinds = [_categories([r for r in run if r["qid"] in shared]) for run in (a, b)]
+    table = "".join(f"\n  {name:<16} {kinds[0][name]:5d} {kinds[1][name]:5d} {kinds[1][name] - kinds[0][name]:+5d}"
+                    for name in sorted(kinds[0] | kinds[1]))
     return (
         f"shared questions: {len(shared)}\n"
         f"A {acc[0]:.2f}%  B {acc[1]:.2f}%  difference {acc[1] - acc[0]:+.2f} points\n"
         f"B fixed {gained}, B broke {lost}, McNemar exact p = {p:.4f}"
+        + (f"\nfailures by category   A     B  change{table}" if table else "")
     )

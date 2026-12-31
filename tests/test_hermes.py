@@ -9,7 +9,7 @@ from birdevolve.cli import main, read_records
 pytest.importorskip("mcp")
 pytest.importorskip("run_agent")
 
-LESSON = "The table is called hero."
+LESSON = "[schema] The table is called hero."
 ids = itertools.count()
 
 
