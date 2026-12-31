@@ -67,7 +67,7 @@ def render(db_path: str | Path, chosen: dict[str, list[str]], samples: int = 3) 
 
 
 def select(llm: LLM, question: str, evidence: str, db_path: str | Path, lessons: str = "") -> dict:
-    """Returns the schema text for the solver, what was chosen and the tokens spent."""
+    """Returns the schema text for the solver, the model's picks, the picks plus keys, and the tokens spent."""
     system = INSTRUCTIONS + (f"\n\nLessons from earlier questions:\n{lessons}" if lessons else "")
     full = render_schema(db_path)
     reply, usage = llm.chat([
@@ -77,11 +77,11 @@ def select(llm: LLM, question: str, evidence: str, db_path: str | Path, lessons:
     chosen = parse(reply, columns)
     tokens = usage.get("total_tokens") or 0
     if not chosen:
-        return {"text": full, "chosen": None, "tokens": tokens}
-    keys = _keys(db_path)
+        return {"text": full, "chosen": None, "picked": None, "tokens": tokens}
+    keys, picked = _keys(db_path), chosen
     chosen = {t: [c for c in columns[t] if c in cols or (t.lower(), c.lower()) in keys]
               for t, cols in chosen.items()}
-    return {"text": render(db_path, chosen), "chosen": chosen, "tokens": tokens}
+    return {"text": render(db_path, chosen), "chosen": chosen, "picked": picked, "tokens": tokens}
 
 
 def missing(chosen: dict[str, list[str]], needed: set[tuple[str, str]]) -> list[str]:

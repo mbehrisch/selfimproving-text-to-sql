@@ -1,7 +1,8 @@
-"""bird run | report | compare | ablation | lessons | check-data"""
+"""bird run | report | compare | ablation | matrix | label-sample | lessons | check-data"""
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import random
@@ -10,11 +11,11 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import ablation, evaluate, failures, linking, prompts
+from . import ablation, evaluate, failures, linking, matrix, prompts, showcase
 from .builtin_agent import BuiltinAgent, Playbook
 from .data import SPLITS, db_file, load
 from .db import render_schema
@@ -125,7 +126,7 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
     agent = make_agent(args, shard)
     selector = make_llm(args) if args.schema == "select" else None
     failures_in_a_row = 0
-    for q in questions:
+    for position, q in enumerate(questions):
         if stop.is_set():
             return
         if q.qid in done:
@@ -155,6 +156,11 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             "qid": q.qid, "db_id": q.db_id, "difficulty": q.difficulty, "sql": solved["sql"],
             **verdict, "infra": infra, "attempts": len(solved["trace"]), "tokens": solved["tokens"] + (selection["tokens"] if selection else 0),
             "schema_chosen": selection and selection["chosen"], "schema_missing": gaps,
+            # For analysis only: how many questions this memory had before, and columns read or picked.
+            "position": position, "shard_size": len(questions),
+            "columns_needed": failures.columns_read(path, q.gold),
+            "columns_used": failures.columns_read(path, solved["sql"]),
+            "columns_picked": selection and selection["picked"],
             "seconds": round(time.monotonic() - started, 1), "trace": solved["trace"],
         })
         say(f"[{key}] {q.qid} {'OK' if verdict['correct'] else verdict['why'][:100]}")
@@ -277,6 +283,96 @@ def cmd_ablation(args) -> int:
     return 0
 
 
+def cmd_matrix(args) -> int:
+    """Failure modes by database, without and with learning."""
+    sides, notes = [], []
+    base, new = [Path(p) for p in args.base], [Path(p) for p in args.new]
+    runs, remarks = ablation.load(base + new, read_records, free=("memory_from",), unique=False)
+    for paths in (base, new):
+        sides.append([r for r in runs if r["path"] in paths])
+    pairs = matrix.pair(*sides)
+    learned = [b for _, b in pairs]
+    if any(b["config"]["learn"] == "gold" and b["config"]["split"] != "train" for b in learned):
+        notes.append("Learning used gold queries of earlier questions in this split. This shows online learning and "
+                     "is not a leaderboard score.")
+    if len(pairs) < 3:
+        notes.append(f"Only {len(pairs)} run(s) per side. In a simulation, three runs found a halved failure mode in "
+                     "87% of cases, one run in 49%.")
+    databases = {r["db_id"] for r in pairs[0][0]["records"].values()}
+    if len(databases) < 9:
+        notes.append(f"Only {len(databases)} databases: too few to show reliability across databases.")
+    notes += [f"Left out: {r}" for r in remarks]
+    describe = [" ".join(f"{k}={sides[i][0]['config'][k]}" for k in ("agent", "learn", "schema")) for i in (0, 1)]
+    result = {
+        "failures": matrix.failure_matrix(pairs), "flow": matrix.flow(pairs),
+        # With frozen memory nothing is learned on the way, so there is no curve to draw.
+        "curve": matrix.curve(pairs) if learned[0]["config"]["learn"] != "off" else None,
+        "retrieval": {arm: {f: matrix.retrieval([p[i] for p in pairs], f) for f in ("columns_picked", "columns_used")}
+                      for i, arm in enumerate(("base", "new"))},
+        "noticing": matrix.noticing(learned), "notes": notes,
+        "summary": f"{len(pairs)} pair(s) of runs, {len(pairs[0][0]['records'])} questions, {len(databases)} databases. "
+                   f"Without learning: {describe[0]}. With learning: {describe[1]}. "
+                   f"Model: {learned[0]['config']['model']}.",
+    }
+    if args.labels:
+        result["labels"] = score_labels(Path(args.labels))
+    out = Path(args.out)
+    out.write_text(showcase.html(result, args.title), "utf-8")
+    print(showcase.text(result))
+    print(f"\nFull report: {out}")
+    return 0
+
+
+LABEL_FIELDS = ["run", "qid", "db_id", "question", "evidence", "predicted", "gold", "result", "label"]
+
+
+def cmd_label_sample(args) -> int:
+    """Wrong answers for a person to label. The rules' label is left out, so it cannot influence them."""
+    groups = defaultdict(list)
+    for run in args.run:
+        for r in read_records(Path(run)):
+            if not r["correct"] and not r.get("infra"):
+                groups[r["category"]].append((run, r))
+    questions = {}
+    for run in args.run:
+        split = json.loads((Path(run) / "config.json").read_text("utf-8"))["split"]
+        questions[run] = {q.qid: q for q in load(args.data, split)[0]}
+    rng, picked = random.Random(0), []
+    for _, some in sorted(groups.items()):
+        picked += rng.sample(some, min(args.per_mode, len(some)))
+    rng.shuffle(picked)
+    out = Path(args.out)
+    if out.exists():
+        raise SystemExit(f"{out} exists; it may hold labels, so it is not overwritten")
+    with out.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(LABEL_FIELDS)
+        for run, r in picked:
+            q = questions[run][r["qid"]]
+            last = r["trace"][-1]["result"][:300] if r["trace"] else ""
+            writer.writerow([run, r["qid"], r["db_id"], q.question, q.evidence, r["sql"], q.gold, last, ""])
+    print(f"{len(picked)} wrong answers in {out}. Fill the column 'label' with one of:\n{failures.overview()}\n"
+          "- unclear: none of these\n- gold_wrong: the gold query is wrong")
+    return 0
+
+
+def score_labels(path: Path) -> dict:
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        rows = [r for r in csv.DictReader(handle) if (r["label"] or "").strip()]
+    allowed = {*failures.CATEGORIES, failures.UNCLEAR, "gold_wrong"}
+    if not rows or (unknown := {r["label"].strip() for r in rows} - allowed):
+        raise SystemExit(f"unknown labels {sorted(unknown)} in {path}" if rows else f"no labels in {path}")
+    rules, population = {}, Counter()
+    for run in {r["run"] for r in rows}:
+        for r in read_records(Path(run)):
+            if not r["correct"] and not r.get("infra"):
+                rules[run, r["qid"]] = r["category"]
+                population[r["category"]] += 1
+    pairs = [(rules[r["run"], r["qid"]], r["label"].strip()) for r in rows]
+    sampled = Counter(rule for rule, _ in pairs)
+    return matrix.classification(pairs, {rule: population[rule] / n for rule, n in sampled.items()})
+
+
 def cmd_check(args) -> int:
     """Gold scored against gold: finds missing databases and gold queries that cannot pass."""
     questions, db_root = load(args.data, args.split)
@@ -347,6 +443,23 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ablation", help="rank many runs and estimate the effect of each option")
     p.add_argument("run", nargs="+")
     p.set_defaults(func=cmd_ablation)
+
+    p = sub.add_parser("matrix", help="failure modes by database, without and with learning (HTML report)",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("--base", nargs="+", required=True, metavar="RUN", help="runs without learning, one per seed")
+    p.add_argument("--new", nargs="+", required=True, metavar="RUN", help="runs with learning, same seeds")
+    p.add_argument("--labels", help="CSV from label-sample with your labels filled in")
+    p.add_argument("--title", default="What the text-to-SQL agent learns")
+    p.add_argument("--out", default="runs/matrix.html")
+    p.set_defaults(func=cmd_matrix)
+
+    p = sub.add_parser("label-sample", help="export wrong answers to label by hand, to test the failure labels",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("run", nargs="+")
+    p.add_argument("--per-mode", type=int, default=15)
+    p.add_argument("--data", default=root)
+    p.add_argument("--out", default="runs/labels.csv")
+    p.set_defaults(func=cmd_label_sample)
 
     p = sub.add_parser("lessons", help="show what a run has learned, by failure category")
     p.add_argument("run")
