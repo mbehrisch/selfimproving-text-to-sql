@@ -5,11 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "birdevolve"
 version = "0.1.0"
-description = "Self-improving text-to-SQL agents on the BIRD benchmark, runnable on Snellius"
+description = "Text-to-SQL agents for the BIRD benchmark that learn from their mistakes"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
-# The harness itself uses only the standard library.
 dependencies = []
 
 [project.optional-dependencies]

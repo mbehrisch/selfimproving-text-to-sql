@@ -1,8 +1,7 @@
-"""Run one Hermes conversation in its own process: python -m birdevolve.hermes_worker request.json
+"""Run one Hermes conversation: python -m birdevolve.hermes_worker request.json
 
-`hermes -z` (0.19) is not used because it starts the first turn while MCP servers are
-still connecting, so the database tools can be missing, and it ignores agent.max_turns.
-Written against the Hermes version pinned in pyproject.toml.
+`hermes -z` (0.19) can start before the MCP server is connected, and then has no database
+tools. It also ignores agent.max_turns. Hence this script.
 """
 from __future__ import annotations
 
@@ -44,5 +43,5 @@ if __name__ == "__main__":
     code = main()
     sys.stdout.flush()
     sys.stderr.flush()
-    # Hermes leaves background threads behind that can delay a normal exit.
+    # Hermes leaves threads running
     os._exit(code)

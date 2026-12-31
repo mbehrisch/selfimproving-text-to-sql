@@ -1,4 +1,4 @@
-"""Score many runs against each other: a ranking, and the effect of each single option."""
+"""Rank runs and estimate the effect of each option."""
 from __future__ import annotations
 
 import csv
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .evaluate import pending
 
-# Option -> its values; the first is the reference the others are compared with.
+# The first value is the reference.
 FACTORS = {
     "agent": ["builtin", "hermes"],
     "learn": ["off", "execution", "gold"],
@@ -28,7 +28,10 @@ def _label(setup: tuple) -> str:
 
 
 def load(paths: list[Path], read_records, free: tuple = (), unique: bool = True) -> tuple[list[dict], list[str]]:
-    """Finished runs, and a remark for each run that is left out. `free` names options that may differ too."""
+    """Load finished runs. Also returns a line for each run that was skipped.
+
+    Runs must agree on all options except FACTORS, the seed and `free`.
+    """
     runs, remarks, common, first = [], [], None, None
     for path in paths:
         if not (path / "config.json").exists():
@@ -40,7 +43,6 @@ def load(paths: list[Path], read_records, free: tuple = (), unique: bool = True)
         if done < config["questions"]:
             remarks.append(f"{path.name}: {done} of {config['questions']} questions done")
             continue
-        # Runs may differ in the options under study and in the seed, and in nothing else.
         fixed = {k: v for k, v in config.items() if k not in FACTORS and k not in ("seed", *free)}
         if common is None:
             common, first = fixed, path.name
@@ -64,10 +66,9 @@ def _accuracy(run: dict) -> float:
 
 
 def effect(pairs: list[tuple[dict, dict]], draws: int = 2000) -> tuple[float, float, float]:
-    """Mean change in points over matched runs, with a 95% bootstrap interval over questions.
+    """Mean change in points and a 95% bootstrap interval.
 
-    Questions are resampled and not single answers, because the answers that different runs
-    give to one question are not independent.
+    Resamples questions, since answers of different runs to the same question are correlated.
     """
     deltas = [100 * statistics.mean(b["records"][q]["correct"] - a["records"][q]["correct"] for a, b in pairs)
               for q in pairs[0][0]["records"]]
@@ -77,7 +78,7 @@ def effect(pairs: list[tuple[dict, dict]], draws: int = 2000) -> tuple[float, fl
 
 
 def matched(runs: list[dict], factor: str, value) -> list[tuple[dict, dict]]:
-    """Pairs of runs that are equal in everything, seed included, except for one option."""
+    """Pairs of runs that differ only in `factor`."""
     at = list(FACTORS).index(factor)
     index = {(r["setup"], r["seed"]): r for r in runs}
     pairs = []
@@ -115,7 +116,7 @@ def report(runs: list[dict], remarks: list[str], csv_path: Path | None = None) -
         spread = "-" if r["sd"] is None else f"{r['sd']:.2f}"
         lines.append(f"| {r['setup']} | {r['runs']} | {r['ex']:.2f} | {spread} "
                      f"| {r['tokens']:.0f} | {r['seconds']:.1f} |")
-    lines += ["", "## Effect of each option", "",
+    lines += ["", "## Effect of single options", "",
               "Change in EX points when only this option changes, averaged over matched runs.", "",
               "| Change | Within | Pairs | Points | 95% interval | |",
               "| --- | --- | ---: | ---: | --- | --- |"]
@@ -129,15 +130,14 @@ def report(runs: list[dict], remarks: list[str], csv_path: Path | None = None) -
                 if some:
                     mean, low, high = effect(some)
                     clear = "" if low <= 0 <= high else ("better" if mean > 0 else "worse")
-                    lines.append(f"| {factor}: {values[0]} → {value} | {within} | {len(some)} "
+                    lines.append(f"| {factor}: {values[0]} to {value} | {within} | {len(some)} "
                                  f"| {mean:+.2f} | {low:+.2f} to {high:+.2f} | {clear} |")
-    lines += ["", "\"better\" and \"worse\" mean that the interval excludes zero. With many comparisons, about one in "
-              "twenty does so by chance. The interval covers the choice of questions; the SD column shows how much "
-              "repeated runs differ."]
+    lines += ["", "\"better\" and \"worse\" mark intervals that exclude zero, which happens by chance in about one of twenty "
+              "comparisons. The intervals reflect the choice of questions. For variation between runs, see SD."]
     if min(len(g) for g in groups.values()) < 3:
-        lines.append("Some setups have fewer than 3 runs, so run-to-run variation is poorly known.")
+        lines.append("Some setups have fewer than 3 runs, too few to judge variation between runs.")
     if any(r["setup"][1] == "gold" for r in runs):
-        lines.append("learn=gold sees reference queries after answering: an upper bound, not a leaderboard score.")
+        lines.append("With learn=gold the agent sees each gold query after answering. Do not compare with the BIRD leaderboard.")
     if remarks:
         lines += ["", "Left out:", *(f"- {r}" for r in remarks)]
     if csv_path:

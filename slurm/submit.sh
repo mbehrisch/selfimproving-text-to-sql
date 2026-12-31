@@ -1,9 +1,9 @@
-# Shared by ablation.sh and checkpoints.sh. Expects REPO, VENVS and action (plan or submit).
+# Functions for ablation.sh and checkpoints.sh. Uses VENVS and action (plan or submit).
 BIRD="$VENVS/agent/bin/bird"
 todo=0 hours=0 job=""
 
-# launch NAME HOURS WAIT_FOR_JOB OPTIONS...
-# Submits a run unless it is finished or queued. Sets job to its id, or to "" when it is finished.
+# launch NAME HOURS AFTER_JOB OPTIONS...
+# Submit a run unless it is finished or queued. Sets job to its id, empty if finished.
 launch() {
     local name="$1" limit="$2" after="$3" depend=()
     shift 3
@@ -14,7 +14,7 @@ launch() {
             *) echo "done      $name"; return ;;
         esac
     fi
-    # Two jobs writing to one run would corrupt it.
+    # never two jobs for the same run
     if command -v squeue >/dev/null; then
         job="$(squeue -h -u "$USER" -n "$name" -o %A | head -n 1)"
         if [ -n "$job" ]; then echo "in queue  $name (job $job)"; return; fi
@@ -34,5 +34,5 @@ launch() {
 summary() {
     echo
     echo "$todo jobs, at most $hours hours: up to $((hours * 192)) SBU at 192 per H100 hour"
-    if [ "$action" = plan ]; then echo "Nothing was submitted. Add --submit to start."; fi
+    if [ "$action" = plan ]; then echo "Not submitted, use --submit."; fi
 }

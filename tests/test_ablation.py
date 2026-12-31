@@ -24,15 +24,15 @@ def test_effects_use_matched_runs_only(tmp_path, capsys):
     runs = [
         write(tmp_path, "a", half), write(tmp_path, "b", better, learn="execution"),
         write(tmp_path, "c", half, agent="hermes"), write(tmp_path, "d", better, agent="hermes", learn="execution"),
-        # No partner with learn=off for this one, so it must not count for learning.
+        # has no counterpart with learn=off
         write(tmp_path, "e", [0] * 100, learn="execution", schema="select"),
     ]
     assert main(["ablation", *runs]) == 0
     out = capsys.readouterr().out
-    assert "| learn: off → execution | all | 2 | +25.00 |" in out
-    assert "| learn: off → execution | hermes | 1 | +25.00 |" in out
-    assert "| agent: builtin → hermes | all | 2 | +0.00 | +0.00 to +0.00 |  |" in out
-    assert "| schema: full → select | all | 1 | -75.00 |" in out and "| worse |" in out
+    assert "| learn: off to execution | all | 2 | +25.00 |" in out
+    assert "| learn: off to execution | hermes | 1 | +25.00 |" in out
+    assert "| agent: builtin to hermes | all | 2 | +0.00 | +0.00 to +0.00 |  |" in out
+    assert "| schema: full to select | all | 1 | -75.00 |" in out and "| worse |" in out
     assert out.index("learn=execution schema=full") < out.index("learn=off schema=full")
     assert (tmp_path / "ablation.csv").read_text().count("\n") == 6
 

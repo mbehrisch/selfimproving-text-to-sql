@@ -1,6 +1,6 @@
 #!/bin/bash
-# Fetch BIRD and the model on a login node:  bash slurm/download_data.sh [train]
-# "train" adds the 8.9 GB training archive, needed only for learning on the training split.
+# Download BIRD and the model. Run on a login node.
+# usage: bash slurm/download_data.sh [train]     train: also the training data (8.9 GB)
 set -eo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/slurm/env.sh"
@@ -20,7 +20,7 @@ unpack() {  # unpack <split>: download, unzip, and unzip the databases inside
         "$PY" -m zipfile -e "$inner" "$(dirname "$inner")"
     done
     touch "$dir/.complete"
-    echo "$split: unpacked. $archive is no longer needed and can be deleted."
+    echo "$split: unpacked. $archive can be deleted."
 }
 
 fetch() {  # fetch <revision> <dataset> <file> <sha256> <target>: a pinned file from Hugging Face
@@ -37,7 +37,7 @@ if [ "${1:-}" = train ]; then
         2ee64aa593e1adc59be7d5b9ce2395372a8ee27fdd94a3fb4d2fe09f3cd34bc8 "$BIRD_DATA/train-filtered/train_filtered.jsonl"
 fi
 
-# Mini-Dev, October 2026 release, pinned so that scores stay comparable.
+# Mini-Dev, October 2026 release
 fetch 5b256b5a9c17478f06ed6912612e9a14d17065c8 bird_mini_dev data/mini_dev_sqlite.jsonl \
     926af2a0d1b47e5d0d15a7aa8a34d4721007f4550a881555b6a89496b54a2606 "$BIRD_DATA/minidev/mini_dev_sqlite.jsonl"
 

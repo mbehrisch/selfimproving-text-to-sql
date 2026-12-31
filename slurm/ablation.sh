@@ -1,15 +1,14 @@
 #!/bin/bash
-# Run every combination of the options, then score them against each other.
+# Run all combinations of agent, learning mode and schema selection. See docs/experiments.md.
 #
-#   bash slurm/ablation.sh                      show the plan and the maximum cost
-#   bash slurm/ablation.sh --submit             submit it; repeat to resume unfinished runs
-#   bash slurm/ablation.sh --score              ranking and effect of each option
-#
-# Grid: agent (builtin, hermes) x learn (off, execution, gold) x schema (full, select) x seeds.
-#   --extra        also try global memory and no evidence, for both agents with learn=execution
-#   --prefix NAME  name of the experiment (default: abl); use a new one after changing options
-#   -- OPTIONS     passed to every run, e.g. -- --limit 100
-# Environment: SEEDS="1 2 3", HOURS=12 per job.
+# usage: bash slurm/ablation.sh [--submit | --score] [--extra] [--prefix NAME] [-- OPTIONS]
+#   (no action)    list the jobs and their maximum cost
+#   --submit       submit new and unfinished runs
+#   --score        compare the results
+#   --extra        add runs with global memory and without evidence
+#   --prefix NAME  name of the experiment, default abl
+#   -- OPTIONS     options for every run, e.g. -- --limit 100
+# Environment: SEEDS (default "1"), HOURS per job (12)
 set -eo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
@@ -21,7 +20,7 @@ while [ $# -gt 0 ]; do
         --extra) extra=1 ;;
         --prefix) prefix="${2:?--prefix needs a name}"; shift ;;
         --) shift; break ;;
-        *) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;;
+        *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
     esac
     shift
 done

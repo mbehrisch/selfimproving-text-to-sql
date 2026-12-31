@@ -1,7 +1,7 @@
-"""BIRD execution accuracy (EX) and paired comparison of runs.
+"""Execution accuracy (EX) as in the BIRD script, and comparison of two runs.
 
-EX follows the official script: a prediction is correct when the *set* of its
-rows equals the set of gold rows, with one time limit for both queries.
+A prediction is correct if its set of rows equals that of the gold query. The time
+limit covers both queries.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def score(db_path: str | Path, predicted: str, gold: str, timeout: float = 30.0)
         with closing(connect(db_path, deadline)) as conn:
             expected = set(conn.execute(gold))
     except (sqlite3.Error, sqlite3.Warning) as exc:
-        # Counts as wrong, as in the official script, but is worth knowing about.
+        # counts as wrong in the BIRD script too
         return {"correct": False, "why": f"gold query failed: {exc}"}
     if not (predicted or "").strip():
         return {"correct": False, "why": "no SQL"}
@@ -29,7 +29,7 @@ def score(db_path: str | Path, predicted: str, gold: str, timeout: float = 30.0)
         with closing(connect(db_path, deadline)) as conn:
             seen = set()
             for row in conn.execute(predicted):
-                # Equivalent to comparing full sets, without holding a runaway join in memory.
+                # Stop early instead of collecting the rows of a runaway join.
                 if row not in expected:
                     return {"correct": False, "why": "wrong result"}
                 seen.add(row)
@@ -44,10 +44,7 @@ MAX_TRIES = 3
 
 
 def pending(record: dict) -> bool:
-    """The agent or server failed on this question, and it will be tried again on resume.
-
-    After MAX_TRIES jobs the failure stands and counts as a wrong answer.
-    """
+    """True if the agent or server failed and the question should be retried."""
     return bool(record.get("infra")) and record.get("tries", 1) < MAX_TRIES
 
 
@@ -90,7 +87,7 @@ def _categories(records: list[dict]) -> Counter:
 
 
 def compare(a: list[dict], b: list[dict]) -> str:
-    """Paired comparison with an exact two-sided McNemar test."""
+    """Compare two runs with an exact McNemar test."""
     left = {r["qid"]: r["correct"] for r in a}
     right = {r["qid"]: r["correct"] for r in b}
     shared = left.keys() & right.keys()

@@ -1,10 +1,7 @@
-"""Failure categories: the structure of the experience memory and of the reports.
+"""Failure categories and the rules that assign them.
 
-Two labels exist and are kept apart:
-- signal():   from the agent's own attempts only, so it is safe to show in every learning mode.
-- diagnose(): compares with the gold query. It is stored with the result, and shown to the agent
-              only when learning from gold.
-Both are rules of thumb. While reflecting, the model may choose another category.
+signal() looks only at the agent's own attempts. diagnose() uses the gold query, so its
+result must not reach the agent unless --learn gold is set.
 """
 from __future__ import annotations
 
@@ -28,7 +25,7 @@ CATEGORIES = {
     "timeout": "query too slow",
     "no_answer": "no query submitted",
 }
-UNCLEAR = "unclear"  # only used by the rules, never for a stored lesson
+UNCLEAR = "unclear"  # not allowed for lessons
 _AGGREGATES = {"count", "sum", "avg", "min", "max", "total", "group_concat"}
 
 
@@ -60,7 +57,7 @@ def signal(trace: list[dict]) -> str | None:
 
 
 def touches(db_path: str | Path, sql: str, timeout: float) -> dict:
-    """What a query touches, as reported by SQLite's own compiler instead of a SQL parser."""
+    """Columns, functions and result width of a query, taken from SQLite's authorizer."""
     known = {t.lower() for t in tables(db_path)}
     columns, functions = set(), set()
 
@@ -79,7 +76,7 @@ def touches(db_path: str | Path, sql: str, timeout: float) -> dict:
 
 
 def columns_read(db_path: str | Path, sql: str, timeout: float = 5.0) -> dict[str, list[str]] | None:
-    """Tables and columns a query reads, or None when it does not compile."""
+    """Tables and columns a query reads, None if it is invalid."""
     try:
         read = touches(db_path, sql, timeout)["columns"] if sql.strip() else None
     except (sqlite3.Error, sqlite3.Warning, ValueError):
@@ -95,7 +92,7 @@ def columns_read(db_path: str | Path, sql: str, timeout: float = 5.0) -> dict[st
 
 
 def _integer_division(sql: str) -> bool:
-    """Divides without any cast or decimal number, so SQLite may drop the fraction."""
+    """Division without a cast or decimal number."""
     return "/" in sql and not re.search(r"\bcast\s*\(|\d\.\d", sql, re.I)
 
 
@@ -104,7 +101,7 @@ def _outer_join(sql: str) -> bool:
 
 
 def diagnose(db_path: str | Path, predicted: str, gold: str, why: str, timeout: float = 5.0) -> str:
-    """Category of a wrong answer. The checks run from the clearest evidence to the weakest."""
+    """Category of a wrong answer. The order of the checks matters."""
     if why.startswith("gold query failed"):
         return UNCLEAR
     if why != "wrong result":
@@ -126,7 +123,7 @@ def diagnose(db_path: str | Path, predicted: str, gold: str, why: str, timeout: 
         return "join"
     if mine["functions"] & _AGGREGATES != reference["functions"] & _AGGREGATES:
         return "aggregation"
-    # COUNT(*) reads no named column, so unnamed reads say nothing about the choice of columns.
+    # COUNT(*) is reported as a read without a column name
     if {c for c in mine["columns"] if c[1]} != {c for c in reference["columns"] if c[1]}:
         return "schema"
     if mine["functions"] != reference["functions"]:

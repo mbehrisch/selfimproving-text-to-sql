@@ -1,4 +1,4 @@
-"""End to end through the real Hermes CLI against a stub model; skipped when Hermes is absent."""
+"""Runs the real Hermes against a fake model."""
 import itertools
 import json
 
@@ -45,9 +45,9 @@ def test_hermes_submits_and_learns(data, tmp_path, model_server):
     assert code == 0, records
     assert [r["attempts"] for r in records] == [2, 1, 1]
     assert records[0]["correct"]
-    assert selecting == [False, True, True]  # the [schema] note helps the next selection
+    assert selecting == [False, True, True]  # from the [schema] note
     offered = {t["function"]["name"] for b in model_server.seen for t in b.get("tools") or []}
-    # No tool may reach the file system, where the gold queries are.
+    # no access to the gold queries
     assert not offered & {"terminal", "read_file", "search_files", "execute_code", "process"}, offered
     solving = [b for b in model_server.seen if any("submit_sql" in t["function"]["name"] for t in b.get("tools") or [])]
     assert all(b["temperature"] == 0 and b["max_tokens"] == 16384 for b in solving)

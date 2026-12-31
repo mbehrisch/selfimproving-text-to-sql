@@ -8,7 +8,7 @@ from birdevolve.cli import main, read_records
 
 
 def runs_of(before, after):
-    """before/after: {database: list of outcomes}, an outcome being None (correct) or a failure mode."""
+    """before, after: {database: [None or failure mode, ...]}"""
     def run(outcomes):
         return {"seed": 1, "records": {f"{db}{i}": {
             "db_id": db, "correct": o is None, "category": o, "position": i, "shard_size": len(some), "trace": []}
@@ -19,7 +19,7 @@ def runs_of(before, after):
 def test_a_mode_must_improve_across_databases():
     dbs = [f"d{i:02}" for i in range(11)]
     before = {db: ["schema"] * 4 + ["output"] * 4 + [None] * 12 for db in dbs}
-    # schema falls a little everywhere; output falls a lot, but in one database only.
+    # schema drops everywhere, output only in one database
     after = {db: ["schema"] * (1 + i % 2) + [None] * (3 - i % 2) + ["output"] * 4 + [None] * 12
              for i, db in enumerate(dbs)}
     after["d00"] = after["d00"][:4] + [None] * 16
@@ -52,7 +52,7 @@ def test_retrieval_and_classification():
     assert m["columns"] == {"precision": 50, "recall": 50, "f1": 50}
     assert m["tables"]["precision"] == 100 and m["tables"]["recall"] == 50
     assert matrix.retrieval([{"records": {"1": record}}], "columns_picked") is None
-    # schema is ten times as common as join, so its mistakes weigh ten times as much.
+    # schema has ten times the weight
     c = matrix.classification([("schema", "schema"), ("schema", "join"), ("join", "join")],
                               {"schema": 10, "join": 1})
     assert c["by_mode"]["schema"]["precision"] == 50
@@ -94,6 +94,6 @@ def test_report_and_labels_from_real_runs(data, tmp_path, model_server, capsys):
     assert main(["matrix", "--base", str(runs / "off"), "--new", str(runs / "gold"), "--labels", str(labels),
                  "--out", str(out), "--title", "A <test>"]) == 0
     text, page = capsys.readouterr().out, out.read_text()
-    assert "any failure" in text and "not a leaderboard score" in text and "Only 2 databases" in text
-    for part in ("A &lt;test&gt;", "Which failures", "right tables", "failure labels", "schema selection"):
+    assert "all failures" in text and "BIRD leaderboard" in text and "2 databases are too few" in text
+    for part in ("A &lt;test&gt;", "Change in failures per 100", "schema selection", "failure labels match", "solved with learning"):
         assert part in page, part

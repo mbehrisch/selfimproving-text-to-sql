@@ -1,4 +1,4 @@
-"""Self-contained agent: generate, execute, repair, and keep a playbook of lessons."""
+"""Agent that writes, runs and repairs a query, and keeps a playbook of lessons."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ MAX_PER_CATEGORY = 6
 
 
 class Playbook:
-    """Numbered lessons filed by failure category; the model edits them with add/replace/remove."""
+    """Numbered lessons per failure category, edited by the model."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -51,7 +51,7 @@ class Playbook:
                 continue
             elif kind == "add" and all(text != v["text"] for v in self.lessons.values()):
                 if self._full(category):
-                    continue  # the model must replace or remove first
+                    continue  # full
                 key = max(self.lessons, default=0) + 1
                 self.lessons[key] = {"category": category, "text": text}
             elif kind == "replace" and old:
@@ -109,14 +109,13 @@ class BuiltinAgent:
             if result["ok"]:
                 repeated = best == sql
                 best = sql
-                # An empty result may be right, so it is questioned once and then accepted.
+                # An empty result can be right. Accept it if the model repeats the query.
                 if result["rows"] or repeated:
                     break
-            # Repeat the lessons on this kind of failure where they are needed.
             known = self.playbook.render(signal(trace[-1:])) if self.use_memory else ""
             full = ""
             if signal(trace[-1:]) == "schema" and schema != (everything := render_schema(db_path)):
-                # The selected part of the schema was not enough, so show all of it once.
+                # The selection missed something, show the full schema.
                 full, schema = f"\n\nFull database schema:\n{everything}", everything
             messages += [
                 {"role": "assistant", "content": f"```sql\n{sql}\n```"},
