@@ -1,7 +1,6 @@
-"""Locate and load BIRD splits.
+"""Load BIRD questions and find their databases.
 
-The archives unpack to different, versioned folder names, so files are found by
-name below the data root rather than by a fixed path.
+Folder names in the archives carry version numbers, so files are searched by name.
 """
 from __future__ import annotations
 
@@ -12,9 +11,9 @@ from pathlib import Path
 SPLITS = {
     "dev": ("dev.json", "dev_databases"),
     "train": ("train.json", "train_databases"),
-    # BIRD's own selection of 6,601 training questions with checked gold queries.
+    # subset of train with checked gold queries, selected by BIRD
     "train-filtered": ("train_filtered.jsonl", "train_databases"),
-    # Mini-Dev questions run against the ordinary dev databases.
+    # uses the databases of dev
     "minidev": ("mini_dev_sqlite.jsonl", "dev_databases"),
 }
 
@@ -42,7 +41,6 @@ def _find(root: Path, name: str, directory: bool) -> Path:
 def load(root: str | Path, split: str) -> tuple[list[Question], Path]:
     root = Path(root)
     json_name, db_name = SPLITS[split]
-    # Prefer the split's own folder, so dev and minidev copies are not mixed up.
     base = root / split if (root / split).is_dir() else root
     source = _find(base, json_name, False)
     try:
@@ -50,7 +48,7 @@ def load(root: str | Path, split: str) -> tuple[list[Question], Path]:
     except FileNotFoundError:
         db_root = _find(root, db_name, True)
     text = source.read_text(encoding="utf-8")
-    # Split on newlines only: splitlines() would also break inside strings at U+2028.
+    # not splitlines(), which also splits at U+2028
     rows = ([json.loads(line) for line in text.split("\n") if line.strip()]
             if source.suffix == ".jsonl" else json.loads(text))
     questions = []

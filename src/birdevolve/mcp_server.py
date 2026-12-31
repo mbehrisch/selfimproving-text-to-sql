@@ -1,7 +1,6 @@
-"""Database tools for Hermes, served over MCP stdio.
+"""MCP server with the database tools for Hermes.
 
-The agent gets these tools instead of a shell. It can therefore not read the
-benchmark files, and with them the gold queries, from disk.
+Hermes gets no shell or file tools, since the gold queries are on the same disk.
 """
 from __future__ import annotations
 

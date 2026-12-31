@@ -1,36 +1,41 @@
-"""The failure matrix and the growth report, as self-contained HTML pages and as text."""
+"""HTML and text output of the matrix and growth reports."""
 from __future__ import annotations
 
 from html import escape
 
 from .matrix import ANY, BINS, MODES
 
-VERDICTS = {"improves": "▼ reliably fewer", "worsens": "▲ reliably more", "not shown": "– not shown",
-            "too few": "· too few cases"}
+NAMES = {
+    ANY: "all failures", "schema": "wrong table or column", "join": "wrong join",
+    "value_filter": "wrong value or condition", "aggregation": "wrong aggregation",
+    "calculation": "wrong calculation", "output": "wrong output columns or order",
+    "interpretation": "question misread", "syntax": "invalid SQL", "timeout": "too slow",
+    "no_answer": "no answer", "unclear": "other", "gold_wrong": "gold query is wrong", "correct": "correct",
+}
+VERDICTS = {"improves": "fewer", "worsens": "more", "not shown": "no clear change", "too few": "too few cases"}
 
+# teal/brown is readable for colour-blind people
 STYLE = """
-.viz { color-scheme: light; --surface:#fff; --plane:#f9f9f9; --ink:#191919; --ink2:#666; --grid:#e7e7e7;
-  --axis:#c2c2c2; --mid:#efefef; --less:#257de0; --more:#dc3c3d; --new:#257de0; --base:#8a8a8a; }
-@media (prefers-color-scheme: dark) { .viz { color-scheme: dark; --surface:#191919; --plane:#0b0b0b;
-  --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --mid:#383838; --less:#338ced;
-  --more:#dc3c3d; --new:#338ced; --base:#8f8f8f; } }
-body { margin:0; } .viz { background:var(--plane); color:var(--ink); padding:32px 24px; min-height:100vh;
-  box-sizing:border-box; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
-main { max-width:1180px; margin:auto; } h1 { font-size:26px; line-height:1.25; margin:0 0 6px; }
-h2 { font-size:18px; margin:0 0 4px; } p { margin:0 0 14px; max-width:75ch; } .sub { color:var(--ink2); }
-section { background:var(--surface); border-radius:10px; padding:20px; margin:20px 0; }
-.scroll { overflow-x:auto; } table { border-collapse:separate; border-spacing:2px; font-size:13px; }
-th { font-weight:500; color:var(--ink2); text-align:left; padding:4px 8px; vertical-align:bottom; }
-td { padding:6px 8px; text-align:right; font-variant-numeric:tabular-nums; border-radius:3px; white-space:nowrap; }
-td.text { text-align:left; } th.num { text-align:right; } tr.total td, tr.total th { font-weight:650; color:var(--ink); }
-.heat th.db { writing-mode:vertical-rl; transform:rotate(180deg); padding:8px 4px; white-space:nowrap; }
-.heat td { min-width:38px; box-sizing:border-box; } .heat td.text { background:none; }
-.key { display:flex; gap:18px; flex-wrap:wrap; align-items:center; color:var(--ink2); font-size:13px; margin:10px 0 0; }
-.key i { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:6px; }
-[data-tip]:hover, [data-tip]:focus-visible { outline:2px solid var(--ink); outline-offset:-1px; }
-svg text { fill:var(--ink2); font-size:12px; } svg .name { fill:var(--ink); }
-#tip { position:fixed; display:none; background:var(--ink); color:var(--surface); padding:6px 10px;
-  border-radius:6px; font-size:13px; pointer-events:none; white-space:pre-line; max-width:280px; z-index:2; }
+:root { --ink:#1c1c1c; --soft:#5f5f5f; --rule:#c9c9c9; --hair:#e6e6e6; --less:#1f7a78; --more:#a8642a; }
+body { margin:0; background:#fff; color:var(--ink); font:16px/1.5 "Source Sans 3","Segoe UI",Helvetica,Arial,sans-serif; }
+main { max-width:960px; margin:0 auto; padding:56px 28px 80px; }
+h1 { font-size:30px; line-height:1.2; font-weight:600; margin:0 0 10px; max-width:24em; }
+h2 { font-size:19px; line-height:1.3; font-weight:600; margin:56px 0 14px; max-width:36em; }
+p { margin:0; max-width:44em; } .caption { color:var(--soft); font-size:14px; margin-top:10px; }
+.notes { margin-top:56px; padding-top:14px; border-top:1px solid var(--rule); }
+.wide { overflow-x:auto; } .wide + .wide { margin-top:22px; }
+table { border-collapse:collapse; font-size:14px; border-bottom:1px solid var(--ink); }
+th { font-weight:400; color:var(--soft); text-align:right; padding:5px 10px; vertical-align:bottom; }
+tr:first-child th { border-bottom:1px solid var(--ink); }
+td { padding:5px 10px; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+th.left, td.left { text-align:left; padding-left:0; color:var(--ink); white-space:nowrap; }
+td.last { text-align:left; } .heat td.cell { width:36px; padding:5px 4px; text-align:center; } .heat td.end { padding-left:18px; }
+.heat th.db { writing-mode:vertical-rl; transform:rotate(180deg); text-align:left; padding:6px 0; height:185px; white-space:nowrap; }
+.heat tr.all td, .heat tr.all th { border-bottom:1px solid var(--rule); font-weight:600; }
+[data-tip]:hover, [data-tip]:focus-visible { outline:1.5px solid var(--ink); outline-offset:-1px; }
+svg text { fill:var(--soft); font-size:13px; } svg text.name { fill:var(--ink); }
+#tip { position:fixed; display:none; background:#fff; border:1px solid var(--ink); padding:5px 9px;
+  font-size:13px; line-height:1.4; pointer-events:none; white-space:pre-line; max-width:280px; }
 """
 
 SCRIPT = """
@@ -45,172 +50,207 @@ document.addEventListener('focusin', e => { const el = e.target.closest('[data-t
 document.addEventListener('focusout', () => tip.style.display = 'none');
 """
 
+Part = tuple[str, str, str]  # heading, figure, caption
+
 
 def _p(value: float | None) -> str:
     return "" if value is None else ("<0.001" if value < 0.001 else f"{value:.3f}")
 
 
-def _table(head: list[str], rows: list[list], text_columns: int = 1) -> str:
-    body = "".join("<tr>" + "".join(
-        f"<td{' class=text' if i < text_columns else ''}>{escape(str(c))}</td>" for i, c in enumerate(row)) + "</tr>"
-        for row in rows)
-    return ("<div class=scroll><table><tr>" + "".join(
-                f"<th{'' if i < text_columns else ' class=num'}>{escape(h)}</th>" for i, h in enumerate(head))
-            + f"</tr>{body}</table></div>")
+def _is(p: float) -> str:
+    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+
+
+def _db(name: str) -> str:
+    return name.replace("_", " ")
+
+
+def _list(modes: list[str]) -> str:
+    names = [NAMES[m] for m in modes]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+class Words(str):
+    """Table cell with text, aligned left."""
+
+
+def _table(head: list[str], rows: list[list], left: int = 1) -> str:
+    def line(tag: str, cells: list) -> str:
+        return "<tr>" + "".join(f"<{tag}{' class=left' if i < left else ' class=last' if isinstance(c, Words) else ''}>{escape(str(c))}</{tag}>"
+                                for i, c in enumerate(cells)) + "</tr>"
+    return f"<div class=wide><table>{line('th', head)}{''.join(line('td', r) for r in rows)}</table></div>"
 
 
 def _heat(data: dict) -> str:
-    rows, databases = data["rows"], data["databases"]
-    shown = [m for m in [ANY, *MODES] if rows[m]["events"]]
+    rows = data["rows"]
+    databases = sorted(data["databases"], key=lambda db: -data["questions"][db])
+    shown = [ANY, *sorted((m for m in MODES if rows[m]["events"]), key=lambda m: -rows[m]["mean_base"])]
     top = max((abs(v) for m in shown for v in rows[m]["change"].values()), default=1) or 1
 
     def cell(value: float, tip: str) -> str:
-        share = round(65 * min(1, abs(value) / top))
-        pole = "less" if value < 0 else "more"
-        return (f'<td tabindex=0 data-tip="{escape(tip)}" style="background:color-mix(in oklab,var(--{pole}) '
-                f'{share}%,var(--mid))">{f"{value:+.0f}" if round(value) else 0}</td>')
+        share = round(60 * min(1, abs(value) / top))
+        shown_value = f"{value:+.0f}".replace("-", "\u2212") if round(value) else "0"
+        return (f'<td class=cell tabindex=0 data-tip="{escape(tip)}" style="background:color-mix(in srgb,'
+                f'var(--{"less" if value < 0 else "more"}) {share}%,#fff)">{shown_value}</td>')
 
-    out = ["<div class=scroll><table class=heat><tr><th>Failure mode</th>"]
-    out += [f"<th class=db>{escape(db)} ({data['questions'][db]})</th>" for db in databases]
-    out += ["<th class=db>mean of databases</th><th>Databases<br>fewer / more</th><th>p</th><th>Verdict</th></tr>"]
+    out = ["<div class=wide><table class=heat><tr><th class=left></th>"]
+    out += [f"<th class=db>{escape(_db(db))} ({data['questions'][db]})</th>" for db in databases]
+    out += ["<th class=db>mean</th><th>databases<br>down / up</th><th>p</th><th class=left></th></tr>"]
     for mode in shown:
         r = rows[mode]
-        out.append(f"<tr{' class=total' if mode == ANY else ''}><th>{escape(mode)}</th>")
+        out.append(f"<tr{' class=all' if mode == ANY else ''}><td class=left>{NAMES[mode]}</td>")
         for db in databases:
-            out.append(cell(r["change"][db], f"{mode}, {db}\nwithout learning: {r['base'][db]:.1f} per 100\n"
-                                             f"with learning: {r['new'][db]:.1f} per 100"))
-        out.append(cell(r["mean"], f"{mode}, mean of databases\nwithout learning: {r['mean_base']:.1f} per 100\n"
-                                   f"with learning: {r['mean_new']:.1f} per 100"))
-        out.append(f"<td>{r['fewer']} / {r['more']}</td><td>{_p(r['p_adjusted'])}</td>"
-                   f"<td class=text>{VERDICTS[r['verdict']]}</td></tr>")
-    out.append("</table></div><div class=key>"
-               f'<span><i style="background:color-mix(in oklab,var(--less) 65%,var(--mid))"></i>{top:.0f} fewer per 100</span>'
-               '<span><i style="background:var(--mid)"></i>no change</span>'
-               f'<span><i style="background:color-mix(in oklab,var(--more) 65%,var(--mid))"></i>{top:.0f} more per 100</span></div>')
-    return "".join(out)
+            out.append(cell(r["change"][db], f"{NAMES[mode]}, {_db(db)}\n{r['base'][db]:.1f} per 100 without learning\n"
+                                             f"{r['new'][db]:.1f} per 100 with learning"))
+        out.append(cell(r["mean"], f"{NAMES[mode]}, mean of databases\n{r['mean_base']:.1f} per 100 without learning\n"
+                                   f"{r['mean_new']:.1f} per 100 with learning"))
+        out.append(f"<td class=end>{r['fewer']} / {r['more']}</td><td>{_p(r['p_adjusted'])}</td>"
+                   f"<td class=left>{VERDICTS[r['verdict']]}</td></tr>")
+    return "".join(out) + "</table></div>"
+
+
+def _axis(low: float, high: float, left: int, width: int, y) -> list[str]:
+    step, out, tick = (5 if high - low <= 25 else 10), [], int(low)
+    while tick <= high:
+        out.append(f'<line x1={left} x2={left + width} y1={y(tick):.1f} y2={y(tick):.1f} stroke="var(--hair)"/>'
+                   f'<text x={left - 8} y={y(tick) + 4:.1f} text-anchor=end>{tick}</text>')
+        tick += step
+    return out
+
+
+def _line(points: list[tuple[float, float]], colour: str, width: float) -> str:
+    return ('<polyline points="' + " ".join(f"{a:.1f},{b:.1f}" for a, b in points)
+            + f'" fill=none stroke="{colour}" stroke-width={width} />')
 
 
 def _curve(data: dict) -> str:
     points = data["points"]
     values = [p[k] for p in points for k in ("base", "new")]
     low, high = 10 * (min(values) // 10), 10 * (max(values) // 10 + 1)
-    width, height, left, top = 720, 260, 44, 14
+    width, height, left, top = 640, 250, 34, 34
     x = [left + (i + 0.5) * width / BINS for i in range(BINS)]
 
     def y(v: float) -> float:
         return top + height * (high - v) / (high - low)
 
-    out = [f'<div class=scroll><svg width={left + width + 130} height={top + height + 48} role=img '
-           'aria-label="Accuracy with and without learning, by share of questions seen">']
-    step = 10 if high - low > 20 else 5
-    for tick in range(int(low), int(high) + 1, step):
-        out.append(f'<line x1={left} x2={left + width} y1={y(tick):.1f} y2={y(tick):.1f} stroke="var(--grid)"/>'
-                   f'<text x={left - 8} y={y(tick) + 4:.1f} text-anchor=end>{tick}%</text>')
-    # Keep the two end labels apart when the lines finish close together.
+    out = [f'<div class=wide><svg width={left + width + 130} height={top + height + 46} role=img '
+           'aria-label="Accuracy with and without learning, by share of questions seen">'
+           "<text x=0 y=12>Correct answers, %</text>", *_axis(low, high, left, width, y)]
+    # keep the labels from overlapping
     ends = {k: y(points[-1][k]) for k in ("base", "new")}
     gap = ends["base"] - ends["new"]
     if abs(gap) < 16:
         push = (16 - abs(gap)) / 2 * (1 if gap >= 0 else -1)
         ends = {"base": ends["base"] + push, "new": ends["new"] - push}
-    for key, name in (("base", "without learning"), ("new", "with learning")):
-        path = " ".join(f"{a:.1f},{y(p[key]):.1f}" for a, p in zip(x, points))
-        out.append(f'<polyline points="{path}" fill=none stroke="var(--{key})" stroke-width=2 />')
-        out += [f'<circle cx={a:.1f} cy={y(p[key]):.1f} r=4.5 fill="var(--{key})" stroke="var(--surface)" '
-                'stroke-width=2 />' for a, p in zip(x, points)]
+    for key, name, colour in (("base", "without learning", "#8c8c8c"), ("new", "with learning", "var(--less)")):
+        line = [(a, y(p[key])) for a, p in zip(x, points)]
+        out.append(_line(line, colour, 2))
+        out += [f'<circle cx={a:.1f} cy={b:.1f} r=4 fill="{colour}"/>' for a, b in line]
         out.append(f'<text class=name x={x[-1] + 12:.1f} y={ends[key] + 4:.1f}>{name}</text>')
     for i, p in enumerate(points):
-        label = f"{100 * i // BINS}–{100 * (i + 1) // BINS}%"
+        label = f"{100 * i // BINS} to {100 * (i + 1) // BINS}%"
         out.append(f'<text x={x[i]:.1f} y={top + height + 20} text-anchor=middle>{label}</text>'
                    f'<rect x={x[i] - width / BINS / 2:.1f} y={top} width={width / BINS} height={height} '
-                   f'fill=transparent tabindex=0 data-tip="{label} of questions seen\nwith learning: {p["new"]:.1f}%\n'
-                   f'without learning: {p["base"]:.1f}%\ndifference: {p["new"] - p["base"]:+.1f} points" />')
-    out.append(f'<text x={left + width / 2} y={top + height + 42} text-anchor=middle>'
-               "Share of its questions the memory has seen</text></svg></div>")
-    return "".join(out) + _table(
-        ["Questions seen", "Without learning", "With learning", "Difference", "Answers"],
-        [[f"{100 * i // BINS}–{100 * (i + 1) // BINS}%", f"{p['base']:.1f}%", f"{p['new']:.1f}%",
-          f"{p['new'] - p['base']:+.1f}", p["answers"]] for i, p in enumerate(points)])
+                   f'fill=transparent tabindex=0 data-tip="{p["new"]:.1f}% with learning\n{p["base"]:.1f}% without\n'
+                   f'{p["answers"]} answers each" />')
+    out.append(f'<text x={left + width / 2} y={top + height + 41} text-anchor=middle>'
+               "Share of the questions seen so far</text></svg></div>")
+    return "".join(out)
 
 
-def _headline(data: dict) -> str:
+def _matrix_heading(data: dict) -> str:
     rows = data["rows"]
     good = [m for m in MODES if rows[m]["verdict"] == "improves"]
     bad = [m for m in MODES if rows[m]["verdict"] == "worsens"]
-    text = (f"Reliably fewer failures across databases: {', '.join(good)}." if good
-            else "No failure mode improves reliably across databases yet.")
-    return text + (f" Reliably more: {', '.join(bad)}." if bad else "")
+    if not good and not bad:
+        return "No failure type changes clearly across databases"
+    parts = ([f"Fewer failures with learning: {_list(good)}"] if good else []) + (
+        [f"{'more' if good else 'More failures with learning'}: {_list(bad)}"] if bad else [])
+    return "; ".join(parts)
 
 
-def sections(r: dict) -> list[tuple[str, str, str]]:
-    """(heading, explanation, HTML) for each part of the report that has data."""
-    out = [("Which failures does learning reduce?",
-            "Change in failures per 100 questions, with learning minus without. Columns are databases with their "
-            "number of questions. The verdict asks whether the change holds across databases (sign-flip test, "
-            "corrected for the number of failure modes).", _heat(r["failures"]))]
+def _title(r: dict) -> str:
+    answers = sum(r["flow"].values())
+    before = 100 * sum(n for (a, _), n in r["flow"].items() if a == "correct") / answers
+    after = 100 * sum(n for (_, b), n in r["flow"].items() if b == "correct") / answers
+    if r["failures"]["rows"][ANY]["verdict"] == "not shown":
+        return f"Learning makes no clear difference: {after:.0f}% correct, against {before:.0f}% without it"
+    return f"With learning, {after:.0f}% of answers are correct, {'up' if after > before else 'down'} from {before:.0f}%"
+
+
+def sections(r: dict) -> list[Part]:
+    """Heading, figure and caption of each part."""
+    out = [(_matrix_heading(r["failures"]), _heat(r["failures"]),
+            "Change in failures per 100 questions. Teal cells have fewer failures with learning, brown cells more. "
+            "Number of questions in brackets. The p-values test whether the change holds across databases "
+            "(sign-flip test); those for single failure types are corrected for testing several.")]
     if r["curve"]:
         c = r["curve"]
-        out.append(("Does the advantage grow with experience?",
-                    "Both arms answer the same questions, so the gap between the lines is the effect of learning. "
-                    f"From the first to the second half it changes by {c['growth']:+.1f} points "
-                    f"(mean of databases, p = {_p(c['p'])}).", _curve(c)))
-    names = ["correct", *[m for m in MODES if any(m in key for key in r["flow"])]]
-    out.append(("Are failures fixed, or replaced by others?",
-                "Rows: outcome without learning. Columns: outcome of the same question with learning. "
-                "Repeated runs also differ by chance.",
-                _table(["Without \\ with", *names], [[a, *[r["flow"][a, b] or "" for b in names]] for a in names])))
-    found = []
-    for label, arm in (("without learning", "base"), ("with learning", "new")):
-        for field, stage in (("columns_picked", "schema selection"), ("columns_used", "final query")):
+        grows = c["p"] < 0.05 and c["growth"] > 0
+        heading = (f"The gain grows by {c['growth']:.0f} points between the first and second half" if grows
+                   else "The gain does not clearly grow with the number of questions seen")
+        out.append((heading, _curve(c), "Both lines are for the same questions. Change of the gap from the first to "
+                    f"the second half: {c['growth']:+.1f} points, {_is(c['p'])}."))
+    flow = r["flow"]
+    failed = sum(n for (a, _), n in flow.items() if a != "correct")
+    solved = sum(n for (a, b), n in flow.items() if a != "correct" and b == "correct")
+    broken = sum(n for (a, b), n in flow.items() if a == "correct" and b != "correct")
+    names = ["correct", *[m for m in MODES if any(m in key for key in flow)]]
+    out.append((f"Of {failed} failures, {solved} are solved with learning; {broken} correct answers break",
+                _table(["without learning", *(NAMES[n] for n in names)],
+                       [[NAMES[a], *[flow[a, b] or "" for b in names]] for a in names]),
+                "Rows give the result without learning, columns the result for the same question with learning. "
+                "Some of these changes are chance, since the model varies between runs."))
+    found, used = [], [r["retrieval"][arm]["columns_used"] for arm in ("base", "new")]
+    for field, stage in (("columns_picked", "schema selection"), ("columns_used", "final query")):
+        for label, arm in (("without", "base"), ("with", "new")):
             m = r["retrieval"][arm][field]
             if m:
-                found += [[f"{stage}, {label}", level, *(f"{m[level][k]:.1f}" for k in ("precision", "recall", "f1")),
-                           m["questions"]] for level in ("tables", "columns")]
+                found += [[stage, level, label, *(f"{m[level][k]:.1f}" for k in ("precision", "recall", "f1"))]
+                          for level in ("tables", "columns")]
     if found:
-        out.append(("Does it find the right tables and columns?",
-                    "Compared with the tables and columns the gold query reads, in percent. A correct query may use "
-                    "others, so a value below 100 is not always a mistake.",
-                    _table(["Stage", "Level", "Precision", "Recall", "F1", "Answers"], found, 2)))
-        fields = [f for f in ("columns_picked", "columns_used") if r["retrieval"]["base"][f] and r["retrieval"]["new"][f]]
-        if fields:
-            a, b = (r["retrieval"][arm][fields[-1]]["by_db"] for arm in ("base", "new"))
-            out.append(("Column F1 of the final query, by database", "In percent.",
-                        _table(["Database", "Without learning", "With learning", "Change"],
-                               [[db, f"{a[db]:.1f}", f"{b[db]:.1f}", f"{b[db] - a[db]:+.1f}"] for db in a if db in b])))
+        figure = _table(["", "", "learning", "precision", "recall", "F1"], found, 3)
+        heading = "Tables and columns found"
+        if all(used):
+            a, b = (u["columns"]["recall"] for u in used)
+            heading = f"Queries read {b:.0f}% of the columns they need with learning, {a:.0f}% without"
+            figure += _table(["column F1 by database", "without", "with", "change"],
+                             [[_db(db), f"{f:.1f}", f"{used[1]['by_db'][db]:.1f}", f"{used[1]['by_db'][db] - f:+.1f}"]
+                              for db, f in used[0]["by_db"].items() if db in used[1]["by_db"]])
+        out.append((heading, figure, "In percent, measured against the tables and columns in the gold query. A correct "
+                    "query can use different ones."))
     n = r["noticing"]
-    out.append(("Can the agent notice its mistakes without the gold query?",
-                f"With learning, {n['noticed']} of {n['wrong']} wrong answers ended in an error or an empty result. "
-                f"Taken as a detector of wrong answers: precision {n['precision']:.1f}%, recall {n['recall']:.1f}%.",
-                _table(["Failure mode", "Noticeable", "All", "Share"],
-                       [[m, a, b, f"{100 * a / b:.0f}%"] for m, (a, b) in n["by_mode"].items()])))
+    out.append((f"{n['noticed']} of {n['wrong']} wrong answers end in an error or an empty result",
+                _table(["", "error or empty", "all", "share"],
+                       [[NAMES[m], a, b, f"{100 * a / b:.0f}%"] for m, (a, b) in n["by_mode"].items()]),
+                "Without the gold query, the agent can notice only these. Used as a warning sign, an error or empty "
+                f"result has a precision of {n['precision']:.0f}% and a recall of {n['recall']:.0f}%."))
     if r.get("labels"):
         c = r["labels"]
-        out.append(("How good are the failure labels themselves?",
-                    f"Rules against a person's labels for {c['answers']} wrong answers, weighted to the full set of "
-                    f"wrong answers: accuracy {c['accuracy']:.1f}%, Cohen's kappa {c['kappa']:.2f}.",
-                    _table(["Failure mode", "Precision", "Recall", "F1"],
-                           [[m, *(f"{s[k]:.1f}" for k in ("precision", "recall", "f1"))] for m, s in c["by_mode"].items()])
-                    + "<p class=sub>Rows: rule. Columns: person. Unweighted counts.</p>"
-                    + _table(["Rule \\ person", *c["labels"]],
-                             [[a, *[c["matrix"][a, b] or "" for b in c["labels"]]] for a in c["labels"]])))
+        out.append((f"The failure labels match a person's judgement for {c['accuracy']:.0f}% of wrong answers",
+                    _table(["", "precision", "recall", "F1"],
+                           [[NAMES[m], *(f"{s[k]:.1f}" for k in ("precision", "recall", "f1"))]
+                            for m, s in c["by_mode"].items()])
+                    + _table(["rule, by person's label", *(NAMES[x] for x in c["labels"])],
+                             [[NAMES[a], *[c["matrix"][a, b] or "" for b in c["labels"]]] for a in c["labels"]]),
+                    f"{c['answers']} answers labelled by hand, Cohen's kappa {c['kappa']:.2f}. Percentages are weighted "
+                    "to all wrong answers; the lower table has plain counts."))
     return out
 
 
-def _growth_headline(g: dict) -> str:
+def _growth_title(g: dict) -> str:
     t, first, last = g["trend"], g["accuracy"][0], g["accuracy"][-1]
-    change = (f"Accuracy goes from {first:.1f}% without experience" if g["steps"][0] == 0 else
-              f"Accuracy goes from {first:.1f}% after {g['steps'][0]} questions")
-    change += f" to {last:.1f}% after {g['steps'][-1]}. "
     if t["p"] >= 0.05:
-        return change + f"A trend across databases is not shown (p = {_p(t['p'])})."
-    return change + (f"It {'rises' if t['slope'] > 0 else 'falls'} with experience across databases "
-                     f"({t['up']} up, {t['down']} down, p {'' if t['p'] < 0.001 else '= '}{_p(t['p'])}).")
+        return f"No clear effect of experience: {first:.0f}% correct at the start, {last:.0f}% after {g['steps'][-1]} questions"
+    return (f"After learning from {g['steps'][-1]} questions, accuracy {'rises' if t['slope'] > 0 else 'falls'} "
+            f"from {first:.0f}% to {last:.0f}%")
 
 
 def _growth_chart(g: dict) -> str:
     steps, mean = g["steps"], g["accuracy"]
     values = [v for line in g["per_seed"].values() for v in line]
     low, high = 5 * (min(values) // 5), 5 * (max(values) // 5 + 1)
-    width, height, left, top = 720, 260, 44, 14
+    width, height, left, top = 680, 270, 34, 34
 
     def x(step: int) -> float:
         return left + 20 + (width - 40) * (step - steps[0]) / (steps[-1] - steps[0])
@@ -218,83 +258,77 @@ def _growth_chart(g: dict) -> str:
     def y(v: float) -> float:
         return top + height * (high - v) / (high - low)
 
-    out = [f'<div class=scroll><svg width={left + width + 60} height={top + height + 48} role=img '
-           'aria-label="Accuracy by number of training questions">']
-    tick = int(low)
-    while tick <= high:
-        out.append(f'<line x1={left} x2={left + width} y1={y(tick):.1f} y2={y(tick):.1f} stroke="var(--grid)"/>'
-                   f'<text x={left - 8} y={y(tick) + 4:.1f} text-anchor=end>{tick}%</text>')
-        tick += 5 if high - low <= 25 else 10
+    out = [f'<div class=wide><svg width={left + width + 60} height={top + height + 46} role=img '
+           'aria-label="Accuracy by number of training questions"><text x=0 y=12>Correct answers, %</text>',
+           *_axis(low, high, left, width, y)]
     if len(g["per_seed"]) > 1:
-        for line in g["per_seed"].values():
-            out.append('<polyline points="' + " ".join(f"{x(s):.1f},{y(v):.1f}" for s, v in zip(steps, line))
-                       + '" fill=none stroke="var(--axis)" stroke-width=1.5 />')
-    out.append('<polyline points="' + " ".join(f"{x(s):.1f},{y(v):.1f}" for s, v in zip(steps, mean))
-               + '" fill=none stroke="var(--new)" stroke-width=2.5 />')
+        out += [_line([(x(s), y(v)) for s, v in zip(steps, line)], "#bdbdbd", 1.2) for line in g["per_seed"].values()]
+    out.append(_line([(x(s), y(v)) for s, v in zip(steps, mean)], "var(--less)", 2.5))
     for i, (s, v) in enumerate(zip(steps, mean)):
-        seeds = "\n".join(f"seed {k}: {line[i]:.1f}%" for k, line in g["per_seed"].items())
-        out.append(f'<circle cx={x(s):.1f} cy={y(v):.1f} r=5 fill="var(--new)" stroke="var(--surface)" stroke-width=2 />'
+        runs = "\n".join(f"seed {k}: {line[i]:.1f}%" for k, line in g["per_seed"].items())
+        out.append(f'<circle cx={x(s):.1f} cy={y(v):.1f} r=4.5 fill="var(--less)"/>'
                    f'<rect x={x(s) - 16:.1f} y={top} width=32 height={height} fill=transparent tabindex=0 '
-                   f'data-tip="after {s} questions: {v:.1f}%\n{escape(seeds)}" />'
+                   f'data-tip="mean {v:.1f}%\n{escape(runs)}" />'
                    f'<text x={x(s):.1f} y={top + height + 20} text-anchor=middle>{s}</text>')
-    out.append(f'<text x={left + width / 2} y={top + height + 42} text-anchor=middle>'
-               "Training questions learned from</text></svg></div>"
-               '<div class=key><span><i style="background:var(--new)"></i>mean</span>')
-    if len(g["per_seed"]) > 1:
-        out.append('<span><i style="background:var(--axis)"></i>single learning runs</span>')
-    return "".join(out) + "</div>"
+    out.append(f'<text class=name x={x(steps[-1]) + 12:.1f} y={y(mean[-1]) + 4:.1f}>{mean[-1]:.1f}</text>'
+               f'<text x={left + width / 2} y={top + height + 41} text-anchor=middle>'
+               "Training questions learned from</text></svg></div>")
+    return "".join(out)
 
 
-def growth_html(g: dict, title: str, summary: str, notes: list[str]) -> str:
-    steps = [str(s) for s in g["steps"]]
-    failures = [[m, *(f"{v:.1f}" for v in r["rates"]), f"{r['down']} / {r['up']}", _p(r["p_adjusted"]),
-                 VERDICTS[r["verdict"]]] for m, r in g["modes"].items()]
+def growth_html(g: dict, title: str | None, summary: str, notes: list[str]) -> str:
+    steps, t, modes = [str(s) for s in g["steps"]], g["trend"], g["modes"]
+    good = [m for m, r in modes.items() if r["verdict"] == "improves"]
+    order = sorted(modes, key=lambda m: -modes[m]["rates"][0])
     parts = [
-        ("Accuracy by experience",
-         "The memory is frozen after a number of training questions and then tested. Every point uses the same "
-         "test questions.", _growth_chart(g)),
-        ("Which failures fade with experience?",
-         "Failures per 100 test questions after learning from the given number of training questions. The verdict "
-         "tests the trend across databases, corrected for the number of failure modes.",
-         _table(["Failure mode", *steps, "Databases fewer / more", "p", "Verdict"], failures)),
-        ("Accuracy by database", "In percent, by number of training questions.",
-         _table(["Database", *steps, "Last minus first"],
-                [[db, *(f"{v:.1f}" for v in line), f"{line[-1] - line[0]:+.1f}"] for db, line in g["by_db"].items()])),
+        (f"Accuracy goes up in {t['up']} of {len(g['by_db'])} databases and down in {t['down']}", _growth_chart(g),
+         f"Every point is measured on the same test questions. {'Grey lines are single learning runs. ' if g['seeds'] > 1 else ''}"
+         f"Trend across databases: {_is(t['p'])}."),
+        (f"Fewer failures with more experience: {_list(good)}" if good
+         else "No failure type clearly decreases",
+         _table(["", *steps, "databases down / up", "p", ""],
+                [[NAMES[m], *(f"{v:.1f}" for v in modes[m]["rates"]), f"{modes[m]['down']} / {modes[m]['up']}",
+                  _p(modes[m]["p_adjusted"]), Words(VERDICTS[modes[m]["verdict"]])] for m in order]),
+         "Failures per 100 test questions, by number of training questions. The p-values test the trend across "
+         "databases and are corrected for testing several types."),
+        ("Accuracy per database",
+         _table(["", *steps, "change"], [[_db(db), *(f"{v:.1f}" for v in line), f"{line[-1] - line[0]:+.1f}"]
+                                         for db, line in g["by_db"].items()]),
+         "In percent, by number of training questions."),
     ]
-    return page(title, _growth_headline(g), summary, parts, notes)
+    return page(title or _growth_title(g), summary, parts, notes)
 
 
 def growth_text(g: dict, summary: str, notes: list[str]) -> str:
-    lines = [_growth_headline(g), summary, "", f"{'questions learned':<18}" + "".join(f"{s:>8}" for s in g["steps"]),
-             f"{'accuracy %':<18}" + "".join(f"{v:8.1f}" for v in g["accuracy"]), "", "failures per 100:"]
+    lines = [_growth_title(g), summary, "", f"{'questions learned':<30}" + "".join(f"{s:>8}" for s in g["steps"]),
+             f"{'correct, %':<30}" + "".join(f"{v:8.1f}" for v in g["accuracy"]), "", "failures per 100"]
     for mode, r in g["modes"].items():
-        lines.append(f"{mode:<18}" + "".join(f"{v:8.1f}" for v in r["rates"]) + f"  {VERDICTS[r['verdict']]}")
+        lines.append(f"{NAMES[mode]:<30}" + "".join(f"{v:8.1f}" for v in r["rates"]) + f"  {VERDICTS[r['verdict']]}")
     return "\n".join([*lines, "", *notes])
 
 
-def html(r: dict, title: str) -> str:
-    return page(title, _headline(r["failures"]), r["summary"], sections(r), r["notes"])
+def html(r: dict, title: str | None) -> str:
+    return page(title or _title(r), r["summary"], sections(r), r["notes"])
 
 
-def page(title: str, headline: str, summary: str, parts: list[tuple[str, str, str]], remarks: list[str]) -> str:
-    body = "".join(f"<section><h2>{escape(h)}</h2><p class=sub>{escape(t)}</p>{content}</section>"
-                   for h, t, content in parts)
-    notes = "".join(f"<p class=sub>{escape(n)}</p>" for n in remarks)
-    return (f"<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-            f"<title>{escape(title)}</title><style>{STYLE}</style><body class=viz><main><h1>{escape(title)}</h1>"
-            f"<p>{escape(headline)}</p><p class=sub>{escape(summary)}</p>{body}{notes}</main>"
+def page(title: str, summary: str, parts: list[Part], remarks: list[str]) -> str:
+    body = "".join(f"<h2>{escape(heading)}</h2>{figure}<p class=caption>{escape(caption)}</p>"
+                   for heading, figure, caption in parts)
+    notes = "".join(f"<p class=caption>{escape(n)}</p>" for n in remarks)
+    return ("<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<title>{escape(title)}</title><style>{STYLE}</style><body><main><h1>{escape(title)}</h1>"
+            f"<p>{escape(summary)}</p>{body}{f'<div class=notes>{notes}</div>' if notes else ''}</main>"
             f"<div id=tip role=status></div><script>{SCRIPT}</script></body></html>")
 
 
 def text(r: dict) -> str:
-    """Short version for the terminal."""
-    lines = [_headline(r["failures"]), r["summary"], "",
-             f"{'failure mode':<16}{'without':>9}{'with':>8}{'change':>8}{'fewer/more':>12}{'p':>8}  verdict",
-             "(per 100 questions, mean of databases)"]
+    """Terminal output."""
+    lines = [_title(r), _matrix_heading(r["failures"]), r["summary"], "",
+             f"{'failures per 100 questions':<30}{'without':>9}{'with':>8}{'change':>8}{'down/up':>10}{'p':>8}"]
     for mode in [ANY, *MODES]:
         m = r["failures"]["rows"][mode]
         if m["events"]:
             count = f"{m['fewer']}/{m['more']}"
-            lines.append(f"{mode:<16}{m['mean_base']:9.1f}{m['mean_new']:8.1f}{m['mean']:+8.1f}{count:>12}"
+            lines.append(f"{NAMES[mode]:<30}{m['mean_base']:9.1f}{m['mean_new']:8.1f}{m['mean']:+8.1f}{count:>10}"
                          f"{_p(m['p_adjusted']):>8}  {VERDICTS[m['verdict']]}")
     return "\n".join(lines + ["", *r["notes"]])

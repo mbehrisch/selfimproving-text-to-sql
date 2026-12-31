@@ -1,16 +1,15 @@
 #!/bin/bash
-# Does experience carry over to databases the agent has never seen?
-# Learn on BIRD's training questions, keep the memory after N of them, and test each frozen memory
-# on the same Mini-Dev questions. Needs: bash slurm/download_data.sh train
+# Learn on training questions and test the memory on Mini-Dev after 0, 100, 250 and 500 of them.
+# Needs the training data: bash slurm/download_data.sh train. See docs/experiments.md.
 #
-#   bash slurm/checkpoints.sh             show the plan and the maximum cost
-#   bash slurm/checkpoints.sh --submit    submit it; repeat to resume unfinished runs
-#   bash slurm/checkpoints.sh --score     learning curve and failure modes, one page per agent
-#
-#   --prefix NAME  name of the experiment (default: ckpt); use a new one after changing options
-#   -- OPTIONS     passed to every run, e.g. -- --schema select
-# Environment: SEEDS="1 2 3", AGENTS="hermes", STEPS="0 100 250 500", LEARN=gold,
-#   HOURS_LEARN=24, HOURS_TEST=6, TEST_LIMIT= (all questions)
+# usage: bash slurm/checkpoints.sh [--submit | --score] [--prefix NAME] [-- OPTIONS]
+#   (no action)    list the jobs and their maximum cost
+#   --submit       submit new and unfinished runs
+#   --score        write the report, one page per agent
+#   --prefix NAME  name of the experiment, default ckpt
+#   -- OPTIONS     options for every run, e.g. -- --schema select
+# Environment: SEEDS ("1"), AGENTS ("hermes"), STEPS ("0 100 250 500"), LEARN (gold),
+#   HOURS_LEARN (24), HOURS_TEST (6), TEST_LIMIT (all questions)
 set -eo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
@@ -21,7 +20,7 @@ while [ $# -gt 0 ]; do
         --score) action=score ;;
         --prefix) prefix="${2:?--prefix needs a name}"; shift ;;
         --) shift; break ;;
-        *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+        *) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
     esac
     shift
 done

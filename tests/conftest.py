@@ -36,7 +36,7 @@ def data(tmp_path):
 
 @pytest.fixture
 def model_server():
-    """OpenAI-compatible stub. Set server.reply to a function(body) -> message dict."""
+    """Fake chat endpoint. Set server.reply to a function(body) -> message."""
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass

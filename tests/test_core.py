@@ -33,7 +33,7 @@ def test_schema_has_descriptions_and_values(data):
 
 @pytest.mark.parametrize("sql,correct", [
     ("SELECT name FROM hero WHERE publisher LIKE 'Marvel%' ORDER BY name DESC", True),
-    ("SELECT name FROM hero WHERE publisher LIKE 'Marvel%' UNION ALL SELECT 'A'", True),  # sets, as in BIRD
+    ("SELECT name FROM hero WHERE publisher LIKE 'Marvel%' UNION ALL SELECT 'A'", True),  # duplicates do not count
     ("SELECT name FROM hero", False),
     ("SELECT name FROM hero WHERE id = 1", False),
     ("SELECT nope FROM hero", False),
@@ -61,10 +61,10 @@ def test_execution_feedback_never_contains_gold():
     wrong = {"correct": False, "why": "wrong result", "category": "aggregation"}
     text = feedback("execution", solved, wrong, "SELECT secret")
     assert "secret" not in text and "unknown" in text
-    # The category derived from gold must not leak either.
+    # nor the category, which is derived from gold
     assert "schema" in text and "aggregation" not in text
     solved["trace"].pop(0)
-    # A wrong but executable answer must not be revealed as wrong.
+    # wrong but without an error: no feedback
     assert feedback("execution", solved, wrong, "SELECT secret") is None
     assert "SELECT secret" in feedback("gold", solved, wrong, "SELECT secret")
 
@@ -124,18 +124,18 @@ def test_builtin_repairs_learns_and_resumes(data, tmp_path, model_server):
     records = read_records(tmp_path / "runs" / "a")
     assert len(records) == 6 and sum(r["correct"] for r in records) == 2
     assert {r["category"] for r in records if not r["correct"]} <= {*failures.CATEGORIES, "unclear"}
-    # Per database: the first question needs a repair, later ones profit from the lesson.
+    # only the first question of each database needs a repair
     assert sorted(r["attempts"] for r in records) == [1, 1, 1, 1, 2, 2]
     predictions = json.loads((tmp_path / "runs/a/predict_dev.json").read_text())
     assert predictions["0"] == "SELECT COUNT(*) FROM hero\t----- bird -----\talpha"
 
     calls = len(model_server.seen)
     assert run(data, tmp_path, model_server, "a", "--learn", "execution") == 0
-    assert len(model_server.seen) == calls  # nothing left to do
+    assert len(model_server.seen) == calls
     with pytest.raises(SystemExit, match="other settings"):
         run(data, tmp_path, model_server, "a", "--learn", "gold")
 
-    # Frozen transfer: knowledge is used from the first question and does not change.
+    # frozen memory
     assert run(data, tmp_path, model_server, "b", "--learn", "off",
                "--memory-from", str(tmp_path / "runs/a")) == 0
     assert {r["attempts"] for r in read_records(tmp_path / "runs" / "b")} == {1}
@@ -155,8 +155,6 @@ def test_schema_selection_keeps_everything_visible(data):
 
 @pytest.mark.parametrize("learn", ["execution", "gold"])
 def test_select_step(data, tmp_path, model_server, learn):
-    """The solver sees the selection, a schema error brings the full schema back, and what was
-    left out reaches the learner only in gold mode."""
     seen = {"solve": [], "repair": [], "reflect": []}
 
     def reply(body):

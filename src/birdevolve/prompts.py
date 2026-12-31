@@ -1,4 +1,4 @@
-"""Prompt text shared by both agents, so they differ in machinery and not in wording."""
+"""Prompts used by both agents."""
 from __future__ import annotations
 
 from .failures import overview

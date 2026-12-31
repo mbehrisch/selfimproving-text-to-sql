@@ -12,7 +12,7 @@ def run(data, tmp_path, server, name, *extra):
 
 
 def counting_reply(body):
-    """Answers wrongly until the playbook holds four lessons; every reflection adds one."""
+    """Wrong until the playbook has four lessons. Each reflection adds one."""
     system, last = body["messages"][0]["content"], body["messages"][-1]["content"]
     if "maintain a playbook" in system:
         number = last.split("Current playbook:")[1].split("Database:")[0].count("lesson")
@@ -36,7 +36,6 @@ def test_checkpoints_are_saved_tested_and_reported(data, tmp_path, model_server,
     assert [lessons(runs / "learn", n) for n in (0, 2, 4)] == [0, 2, 4]
 
     for number in (0, 2, 4):
-        # One global memory serves both databases, each in its own shard and so in parallel.
         assert run(data, tmp_path, model_server, f"t{number}", "--learn", "off", "--seed", "1",
                    "--memory-from", str(runs / "learn"), "--checkpoint", str(number)) == 0
         assert {p.name for p in (runs / f"t{number}" / "shards").iterdir()} == {"alpha", "beta"}
@@ -47,8 +46,8 @@ def test_checkpoints_are_saved_tested_and_reported(data, tmp_path, model_server,
     capsys.readouterr()
     assert main(["growth", *(str(runs / f"t{n}") for n in (0, 2, 4)), "--out", str(out)]) == 0
     text = capsys.readouterr().out
-    assert "NOT UNSEEN" in text  # this test learns and tests on the same databases
-    assert "without experience" in text and "Only 1 seed(s)" in text and "<svg" in out.read_text()
+    assert "also learned on alpha, beta" in text
+    assert "1 learning run. The order" in text and "<svg" in out.read_text()
 
     with pytest.raises(SystemExit, match="no learned state"):
         run(data, tmp_path, model_server, "t9", "--learn", "off", "--memory-from", str(runs / "learn"),

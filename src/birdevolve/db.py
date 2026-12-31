@@ -1,4 +1,4 @@
-"""Read-only SQLite access with a hard time limit, and schema rendering."""
+"""Read-only SQLite access with a time limit, and schema descriptions."""
 from __future__ import annotations
 
 import csv
@@ -25,7 +25,7 @@ def _authorize(action, arg1, arg2, dbname, source):
 
 
 def connect(db_path: str | Path, deadline: float | None = None) -> sqlite3.Connection:
-    """Open read-only. Statements are interrupted once time.monotonic() passes deadline."""
+    """Open read-only. Queries are interrupted after `deadline` (time.monotonic)."""
     conn = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
     conn.set_authorizer(_authorize)
     if deadline is not None:
@@ -43,7 +43,7 @@ def _cell(value, limit: int = 120) -> str:
 
 
 def execute(db_path: str | Path, sql: str, timeout: float = 30.0, max_rows: int = 20) -> dict:
-    """Run SQL for an agent. Never raises on bad SQL: the error is part of the result."""
+    """Run a query for the agent. SQL errors are returned, not raised."""
     try:
         with closing(connect(db_path, time.monotonic() + timeout)) as conn:
             conn.text_factory = lambda b: b.decode("utf-8", "replace")
@@ -85,7 +85,7 @@ def tables(db_path: str | Path) -> list[str]:
 
 
 def _descriptions(db_path: Path, table: str) -> dict[str, str]:
-    """BIRD ships database_description/<table>.csv next to every database."""
+    """Column descriptions from database_description/<table>.csv."""
     folder = db_path.parent / "database_description"
     match = next(
         (p for p in folder.glob("*.csv") if p.stem.strip().lower() == table.lower()), None
@@ -111,7 +111,7 @@ def _descriptions(db_path: Path, table: str) -> dict[str, str]:
 
 
 def describe_table(db_path: str | Path, table: str, samples: int = 3, only: set[str] | None = None) -> str:
-    """With `only`, the remaining columns are listed by name without details."""
+    """`only`: columns to describe, the others are listed by name."""
     db_path = Path(db_path)
     with closing(connect(db_path, time.monotonic() + 30)) as conn:
         conn.text_factory = lambda b: b.decode("utf-8", "replace")
@@ -128,7 +128,7 @@ def describe_table(db_path: str | Path, table: str, samples: int = 3, only: set[
             if note := notes.get(name.strip().lower()):
                 line += f" -- {note}"
             if samples:
-                # Bounded scan: enough to show the value format without reading a huge table.
+                # only the first 500 rows, some tables are large
                 rows = conn.execute(
                     f"SELECT DISTINCT v FROM (SELECT {quote(name)} AS v FROM {quote(table)} LIMIT 500) "
                     f"WHERE v IS NOT NULL LIMIT {int(samples)}"

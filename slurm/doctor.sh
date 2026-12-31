@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compare this repository's assumptions with the machine. Read-only; run on a login node.
+# Check modules, partition, environments and data. Run on a login node.
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/slurm/env.sh"
 bad=0
@@ -15,5 +15,5 @@ check "BIRD data in $BIRD_DATA"            '[ -e "$BIRD_DATA/dev/.complete" ] &&
 check "model $BIRD_MODEL downloaded"       'HF_HUB_OFFLINE=1 "$VENVS/vllm/bin/hf" download "$BIRD_MODEL"'
 echo
 sinfo -o "%20P %12l %10c %10m %30G" 2>/dev/null | grep -E "PARTITION|gpu"
-[ $bad = 0 ] && echo "All good. Smoke test: sbatch --time=01:00:00 slurm/run.sbatch --name smoke --limit 5"
+[ $bad = 0 ] && echo "Next: sbatch --time=01:00:00 slurm/run.sbatch --name smoke --limit 5"
 exit $bad

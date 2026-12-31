@@ -1,8 +1,6 @@
-"""Schema selection: a separate model call picks the tables and columns a question needs.
+"""Schema selection, after the "senior agent" of CROW-SQL.
 
-The selection sets the focus and hides nothing. Chosen columns are shown with meaning and example
-values, all others by name only. A wrong choice therefore costs detail, not the answer.
-The idea comes from the "senior agent" of CROW-SQL.
+The model picks tables and columns, which are then shown in full. The others are listed by name.
 """
 from __future__ import annotations
 
@@ -30,7 +28,7 @@ def column_names(db_path: str | Path) -> dict[str, list[str]]:
 
 
 def _keys(db_path: str | Path) -> set[tuple[str, str]]:
-    """Primary keys and both ends of declared foreign keys, in lower case."""
+    """Primary keys and both ends of foreign keys, lower case."""
     keys = set()
     with closing(connect(db_path)) as conn:
         for table in tables(db_path):
@@ -44,7 +42,7 @@ def _keys(db_path: str | Path) -> set[tuple[str, str]]:
 
 
 def parse(reply: str, columns: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Keep what exists in the database. Empty when the reply is unusable."""
+    """Selected tables and columns that exist. Empty if the reply cannot be parsed."""
     match = re.search(r"\{.*\}", reply, re.S)
     try:
         raw = json.loads(match.group(0)) if match else {}
@@ -67,7 +65,7 @@ def render(db_path: str | Path, chosen: dict[str, list[str]], samples: int = 3) 
 
 
 def select(llm: LLM, question: str, evidence: str, db_path: str | Path, lessons: str = "") -> dict:
-    """Returns the schema text for the solver, the model's picks, the picks plus keys, and the tokens spent."""
+    """`picked` is the model's choice, `chosen` also has the keys, `text` is the schema for the prompt."""
     system = INSTRUCTIONS + (f"\n\nLessons from earlier questions:\n{lessons}" if lessons else "")
     full = render_schema(db_path)
     reply, usage = llm.chat([
@@ -85,7 +83,7 @@ def select(llm: LLM, question: str, evidence: str, db_path: str | Path, lessons:
 
 
 def missing(chosen: dict[str, list[str]], needed: set[tuple[str, str]]) -> list[str]:
-    """What the gold query reads and the selection left out. For analysis, and for gold feedback."""
+    """Needed tables and columns that were not chosen."""
     have = {t.lower(): {c.lower() for c in cols} for t, cols in chosen.items()}
     out = {t for t, _ in needed if t not in have}
     out |= {f"{t}.{c}" for t, c in needed if t in have and c not in ("", "rowid") and c not in have[t]}

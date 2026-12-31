@@ -9,10 +9,8 @@
 #SBATCH --signal=B:TERM@120
 #SBATCH --output=bird-%j.out
 #
-# Serve the model with vLLM inside this job and run the agent against it.
-# Submit from the repository; arguments go to `bird run`:
-#   sbatch slurm/run.sbatch --name hermes-exec --agent hermes --learn execution
-# Submit the same line again to resume a run that hit the time limit.
+# Start vLLM and run the agent. Submit from the root of the repository.
+# usage: sbatch slurm/run.sbatch --name NAME [options of bird run]
 set -eo pipefail
 REPO="${SLURM_SUBMIT_DIR:?submit with sbatch}"
 [ -r "$REPO/slurm/env.sh" ] || { echo "submit from the repository root" >&2; exit 2; }
@@ -20,10 +18,10 @@ REPO="${SLURM_SUBMIT_DIR:?submit with sbatch}"
 cd "$REPO"
 [ $# -gt 0 ] || { echo "usage: sbatch slurm/run.sbatch --name NAME [bird run options]" >&2; exit 2; }
 
-export HF_HUB_OFFLINE=1   # everything was downloaded on the login node
+export HF_HUB_OFFLINE=1 
 PY="$VENVS/agent/bin/python"
 PORT="$("$PY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-# GPU nodes are shared with other users, who can also reach localhost.
+# Other users on the node can reach localhost too.
 VLLM_API_KEY="$("$PY" -c 'import secrets; print(secrets.token_hex(24))')"
 export VLLM_API_KEY BIRD_API_KEY="$VLLM_API_KEY" BIRD_BASE_URL="http://127.0.0.1:$PORT/v1"
 
@@ -48,7 +46,7 @@ log="bird-$SLURM_JOB_ID.vllm.log"
     ${REASONING_PARSER:+--reasoning-parser "$REASONING_PARSER"} $VLLM_ARGS >"$log" 2>&1 &
 vllm_pid=$!
 
-# Dev and Mini-Dev are served from memory: SQLite is slow on a parallel file system.
+# Copy the dev databases to memory, SQLite is slow on the shared file system.
 extra=()
 databases="$(find "$BIRD_DATA/dev" -type d -name dev_databases -not -path '*__MACOSX*' | head -1)"
 case " $* " in

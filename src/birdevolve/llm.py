@@ -1,4 +1,4 @@
-"""Minimal client for an OpenAI-compatible chat endpoint such as vLLM."""
+"""Client for an OpenAI-compatible chat endpoint."""
 from __future__ import annotations
 
 import http.client
@@ -10,7 +10,7 @@ import urllib.request
 
 
 class InfraError(RuntimeError):
-    """The model server or agent process failed; says nothing about the SQL."""
+    """The model server or the agent process failed."""
 
 
 class LLM:
@@ -19,7 +19,7 @@ class LLM:
         self.base_url = base_url.rstrip("/")
         self.model, self.api_key = model, api_key
         self.temperature, self.max_tokens, self.timeout = temperature, max_tokens, timeout
-        # The endpoint is local to the job; never route it through a cluster proxy.
+        # no proxy for the local model server
         local = re.match(r"https?://(127\.0\.0\.1|localhost)[:/]", self.base_url)
         self._opener = urllib.request.build_opener(
             *([urllib.request.ProxyHandler({})] if local else []))
@@ -54,7 +54,7 @@ def strip_thinking(text: str) -> str:
 
 
 def extract_sql(text: str) -> str:
-    """The last fenced block, or the text itself when it starts like a query."""
+    """The last code block with a query, or the whole text if it is one."""
     text = strip_thinking(text)
     blocks = re.findall(r"```(?:sqlite|sql)?\s*\n?(.*?)```", text, re.S | re.I)
     candidates = [b.strip() for b in blocks if re.match(r"\s*(--|/\*|\(|select\b|with\b)", b, re.I)]

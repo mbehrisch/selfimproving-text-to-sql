@@ -1,8 +1,7 @@
-"""Which failure modes does learning reduce, and does that hold across databases?
+"""Statistics for the matrix and growth reports.
 
-Compares runs without learning (base) with runs that learn (new) on the same questions. The unit
-of evidence is the database: a failure mode counts as reliably improved only when it falls across
-databases, not when one large database improves a lot.
+`base` are runs without learning, `new` runs with learning, on the same questions. The tests treat
+databases as the units, so a large change in a single database is not significant.
 """
 from __future__ import annotations
 
@@ -16,11 +15,11 @@ from .failures import CATEGORIES, UNCLEAR, signal
 MODES = [*CATEGORIES, UNCLEAR]
 ANY = "any failure"
 BINS = 5
-MIN_EVENTS = 10  # fewer failures than this in both arms together say nothing
+MIN_EVENTS = 10  # do not test failure modes with fewer cases
 
 
 def sign_flip(values: list[float]) -> float:
-    """Two-sided p-value for a mean of zero, by flipping the sign of each database's change."""
+    """Two-sided sign-flip test for a mean of zero."""
     values = [v for v in values if abs(v) > 1e-12]
     if not values:
         return 1.0
@@ -35,7 +34,7 @@ def sign_flip(values: list[float]) -> float:
 
 
 def holm(p: dict[str, float]) -> dict[str, float]:
-    """Correct for looking at several failure modes at once."""
+    """Holm-adjusted p-values."""
     out, worst = {}, 0.0
     for i, (key, value) in enumerate(sorted(p.items(), key=lambda kv: kv[1])):
         worst = max(worst, min(1.0, value * (len(p) - i)))
@@ -44,7 +43,7 @@ def holm(p: dict[str, float]) -> dict[str, float]:
 
 
 def pair(base: list[dict], new: list[dict]) -> list[tuple[dict, dict]]:
-    """Runs with the same seed, so both arms saw the questions in the same order."""
+    """Pair runs by seed. The seed sets the question order."""
     by_seed = {r["seed"]: r for r in base}
     if len(by_seed) != len(base) or len({r["seed"] for r in new}) != len(new):
         raise SystemExit("give one run per seed on each side")
@@ -59,7 +58,7 @@ def _mode(record: dict) -> str | None:
 
 
 def failure_matrix(pairs: list[tuple[dict, dict]]) -> dict:
-    """Failures per 100 questions by mode and database, for both arms, and a verdict per mode."""
+    """Failures per 100 questions, by mode and database."""
     size, counts = Counter(), [Counter(), Counter()]
     for arms in pairs:
         for arm, run in enumerate(arms):
@@ -95,7 +94,7 @@ def failure_matrix(pairs: list[tuple[dict, dict]]) -> dict:
 
 
 def flow(pairs: list[tuple[dict, dict]]) -> Counter:
-    """What became of each answer: (outcome without learning, outcome with learning) -> count."""
+    """Count (outcome in base, outcome in new) per question."""
     out = Counter()
     for a, b in pairs:
         for q, r in a["records"].items():
@@ -104,7 +103,7 @@ def flow(pairs: list[tuple[dict, dict]]) -> Counter:
 
 
 def curve(pairs: list[tuple[dict, dict]]) -> dict | None:
-    """Accuracy by how much of its questions a memory had seen. Both arms answer the same questions."""
+    """Accuracy by share of questions seen, None if there are too few questions."""
     if any("position" not in r for _, b in pairs for r in b["records"].values()):
         return None
     cells, halves = [[[], []] for _ in range(BINS)], {}
@@ -125,10 +124,10 @@ def curve(pairs: list[tuple[dict, dict]]) -> dict | None:
 
 
 def growth(runs: list[dict]) -> dict:
-    """Frozen checkpoints tested on the same questions: accuracy and failure modes by experience.
+    """Accuracy and failure modes by checkpoint.
 
-    One trend test answers whether more experience helps: the slope over the order of the checkpoints,
-    taken per database and averaged over seeds. Order is used because the steps between checkpoints grow.
+    The trend is the slope per database over the rank of the checkpoints (0, 1, 2, ...), since the
+    steps between them are uneven.
     """
     grid = {(r["seed"], r["config"]["checkpoint"]): r for r in runs}
     if len(grid) != len(runs):
@@ -144,7 +143,7 @@ def growth(runs: list[dict]) -> dict:
     spread = sum((i - middle) ** 2 for i in range(len(steps)))
 
     def rates(hit) -> tuple[dict, list[float], int]:
-        """Per database and checkpoint: percent of answers for which hit(record) holds."""
+        """Percent of records with hit(record), per database and checkpoint."""
         by_db = {db: [] for db in databases}
         overall, events = [], 0
         for c in steps:
@@ -192,9 +191,9 @@ def scores(tp: float, predicted: float, actual: float) -> dict:
 
 
 def retrieval(runs: list[dict], field: str) -> dict | None:
-    """Precision and recall of tables and columns against those the gold query reads.
+    """Precision and recall of tables and columns, compared with the gold query.
 
-    field is columns_picked (the schema selection step) or columns_used (the final query).
+    field: columns_picked (schema selection) or columns_used (final query).
     """
     records = [r for run in runs for r in run["records"].values() if r.get("columns_needed") is not None]
     if field == "columns_picked":
@@ -215,7 +214,7 @@ def retrieval(runs: list[dict], field: str) -> dict | None:
 
 
 def noticing(runs: list[dict]) -> dict:
-    """How well errors and empty results, all that learn=execution can see, reveal wrong answers."""
+    """Errors and empty results as a detector for wrong answers."""
     records = [r for run in runs for r in run["records"].values()]
     noticed = [r for r in records if signal(r["trace"][-1:]) is not None]
     wrong = [r for r in records if not r["correct"]]
@@ -230,10 +229,9 @@ def noticing(runs: list[dict]) -> dict:
 
 
 def classification(pairs: list[tuple[str, str]], weights: dict[str, float]) -> dict:
-    """The rules' label against a person's label.
+    """Compare (rule label, manual label) pairs.
 
-    pairs holds (rule, person). The sample has equally many answers per rule label, so each answer is
-    weighted by how common its rule label is; otherwise rare modes would distort recall.
+    The sample is stratified by rule label, the weights correct for that.
     """
     matrix = Counter()
     for rule, person in pairs:

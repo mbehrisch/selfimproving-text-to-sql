@@ -1,1 +1,1 @@
-"""Self-improving text-to-SQL agents on BIRD."""
+"""Text-to-SQL agents for BIRD that learn from their mistakes."""

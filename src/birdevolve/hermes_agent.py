@@ -1,8 +1,4 @@
-"""Drive Nous Research's Hermes Agent as solver and learner.
-
-Every shard has its own HERMES_HOME, so what Hermes learns (memories and skills)
-is isolated per run and can be inspected, copied or frozen.
-"""
+"""Agent based on Hermes Agent. Each shard has its own HERMES_HOME with memories and skills."""
 from __future__ import annotations
 
 import importlib.util
@@ -16,7 +12,7 @@ from pathlib import Path
 from . import prompts
 from .llm import InfraError, extract_sql
 
-# Leaves room for the conversation in a 64k context; larger schemas are explored with tools.
+# Larger schemas have to be explored with the tools.
 MAX_SCHEMA_CHARS = 60_000
 SOURCE = str(Path(__file__).resolve().parents[1])
 
@@ -29,7 +25,7 @@ class HermesAgent:
                  use_memory: bool, temperature: float | None = None):
         if importlib.util.find_spec("run_agent") is None or importlib.util.find_spec("mcp") is None:
             raise SystemExit("Hermes is not installed here; run: pip install -e '.[hermes]'")
-        # Absolute: Hermes runs in a different working directory.
+        # Hermes runs in another directory
         shard = shard.resolve()
         self.home, self.work = shard / "home", shard / "work"
         self.sql_timeout, self.timeout = sql_timeout, timeout
@@ -39,14 +35,14 @@ class HermesAgent:
         self.use_memory = use_memory
         self.home.mkdir(parents=True, exist_ok=True)
         self.work.mkdir(exist_ok=True)
-        # Without this marker Hermes copies its general-purpose skills into the prompt.
+        # keeps the skills shipped with Hermes out of the prompt
         (self.home / ".no-bundled-skills").touch()
         config = {
             "model": {"default": model, "provider": "custom", "base_url": base_url,
                       "api_key": api_key, "context_length": context_length},
             "memory": {"memory_enabled": use_memory, "user_profile_enabled": False,
                        "memory_char_limit": 8000, "nudge_interval": 0},
-            # No background reviews: learning is triggered by reflect(), so its cost and input are known.
+            # no background reviews, reflect() does this
             "skills": {"creation_nudge_interval": 0},
             "curator": {"enabled": False},
             "mcp_servers": {"bird": {
@@ -57,7 +53,7 @@ class HermesAgent:
                 "timeout": int(sql_timeout) + 30,
             }},
         }
-        # JSON is valid YAML, so no YAML dependency is needed.
+        # JSON is valid YAML
         path = self.home / "config.yaml"
         path.write_text(json.dumps(config, indent=2), "utf-8")
         path.chmod(0o600)
@@ -71,7 +67,7 @@ class HermesAgent:
         request.chmod(0o600)
         env = dict(os.environ, HERMES_HOME=str(self.home), HERMES_DISABLE_LAZY_INSTALLS="1",
                    PYTHONPATH=SOURCE)
-        # The model server is local to the job; keep requests off any cluster proxy.
+        # no proxy for the local model server
         env["NO_PROXY"] = env["no_proxy"] = ",".join(
             filter(None, [env.get("NO_PROXY"), "127.0.0.1,localhost"]))
         with (self.work / "hermes.log").open("w+", encoding="utf-8", errors="replace") as log:
@@ -84,7 +80,7 @@ class HermesAgent:
             except subprocess.TimeoutExpired:
                 return {"text": "", "tokens": 0, "failed": True, "error": f"exceeded {self.timeout:g}s"}
             finally:
-                # Also reaches the MCP server if Hermes died without closing it.
+                # includes the MCP server
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
@@ -97,7 +93,7 @@ class HermesAgent:
         return json.loads(output.read_text("utf-8"))
 
     def schema_lessons(self) -> str:
-        """Memory entries that Hermes marked [schema]; it separates entries with a section sign."""
+        """Entries of MEMORY.md that start with [schema]."""
         path = self.home / "memories" / "MEMORY.md"
         if not self.use_memory or not path.exists():
             return ""
@@ -117,7 +113,7 @@ class HermesAgent:
         if self.use_memory:
             intro += ("\nFirst apply your memory; its entries are marked with a failure category. When a query "
                       "fails, view the skill sql-<category> for that kind of failure if you have it.")
-        # Memory is already part of the prompt; the tool to change it is only given in reflect().
+        # Memory is in the prompt anyway. Only reflect() gets the tool to change it.
         reply = self._hermes(f"{intro}\n\n{prompts.task(question, evidence, schema)}",
                              ["bird", "skills"] if self.use_memory else ["bird"], ["submit_sql"])
         trace = []
