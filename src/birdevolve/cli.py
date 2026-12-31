@@ -1,4 +1,4 @@
-"""bird run | report | compare | lessons | check-data"""
+"""bird run | report | compare | ablation | lessons | check-data"""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import evaluate, failures, linking, prompts
+from . import ablation, evaluate, failures, linking, prompts
 from .builtin_agent import BuiltinAgent, Playbook
 from .data import SPLITS, db_file, load
 from .db import render_schema
@@ -183,9 +183,12 @@ def cmd_run(args) -> int:
     questions, db_root = load(args.data, args.split)
     if args.db:
         questions = [q for q in questions if q.db_id in args.db]
+    if args.limit is not None and args.limit < len(questions):
+        # A fixed sample across databases, the same for every seed, so that runs stay comparable.
+        picked = random.Random(0).sample(range(len(questions)), max(args.limit, 0))
+        questions = [questions[i] for i in sorted(picked)]
     if args.seed is not None:
         random.Random(args.seed).shuffle(questions)
-    questions = questions[: args.limit]
     if not questions:
         raise SystemExit("no questions selected")
     if args.db_root:
@@ -263,6 +266,17 @@ def cmd_lessons(args) -> int:
     return 0
 
 
+def cmd_ablation(args) -> int:
+    paths = [Path(p) for p in args.run]
+    runs, remarks = ablation.load(paths, read_records)
+    out = paths[0].parent
+    text = ablation.report(runs, remarks, out / "ablation.csv")
+    (out / "ablation.md").write_text(text + "\n", "utf-8")
+    print(text)
+    print(f"\nWritten to {out / 'ablation.md'} and {out / 'ablation.csv'}")
+    return 0
+
+
 def cmd_check(args) -> int:
     """Gold scored against gold: finds missing databases and gold queries that cannot pass."""
     questions, db_root = load(args.data, args.split)
@@ -300,7 +314,7 @@ def parser() -> argparse.ArgumentParser:
                    "with --learn off that knowledge stays frozen")
     p.add_argument("--split", choices=list(SPLITS), default="minidev")
     p.add_argument("--db", action="append", help="only this database (repeatable)")
-    p.add_argument("--limit", type=int, help="only the first N questions")
+    p.add_argument("--limit", type=int, help="only N questions: a fixed random sample")
     p.add_argument("--seed", type=int, help="shuffle the question order")
     p.add_argument("--no-evidence", action="store_true", help="hide BIRD's external knowledge")
     p.add_argument("--data", default=root)
@@ -329,6 +343,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("a")
     p.add_argument("b")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("ablation", help="rank many runs and estimate the effect of each option")
+    p.add_argument("run", nargs="+")
+    p.set_defaults(func=cmd_ablation)
 
     p = sub.add_parser("lessons", help="show what a run has learned, by failure category")
     p.add_argument("run")

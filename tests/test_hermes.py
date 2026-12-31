@@ -39,13 +39,13 @@ def test_hermes_submits_and_learns(data, tmp_path, model_server):
 
     model_server.reply = reply
     code = main(["run", "--name", "h", "--agent", "hermes", "--learn", "execution", "--split", "dev",
-                 "--db", "alpha", "--limit", "2", "--data", str(data), "--runs", str(tmp_path / "runs"),
+                 "--db", "alpha", "--data", str(data), "--runs", str(tmp_path / "runs"),
                  "--base-url", model_server.url, "--model", "stub", "--agent-timeout", "120", "--temperature", "0", "--schema", "select"])
     records = read_records(tmp_path / "runs" / "h")
     assert code == 0, records
-    assert [r["attempts"] for r in records] == [2, 1]
+    assert [r["attempts"] for r in records] == [2, 1, 1]
     assert records[0]["correct"]
-    assert selecting == [False, True]  # the [schema] note helps the next selection
+    assert selecting == [False, True, True]  # the [schema] note helps the next selection
     offered = {t["function"]["name"] for b in model_server.seen for t in b.get("tools") or []}
     # No tool may reach the file system, where the gold queries are.
     assert not offered & {"terminal", "read_file", "search_files", "execute_code", "process"}, offered

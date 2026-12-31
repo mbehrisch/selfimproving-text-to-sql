@@ -113,6 +113,26 @@ The report splits accuracy by whether the selection contained every column the g
 is told what was left out only with `--learn gold`. The default is `--schema full`, because the benefit
 has not been measured with a real model.
 
+## Ablation: all options against each other
+
+```bash
+bash slurm/ablation.sh                                         # show the plan and maximum cost
+HOURS=1 bash slurm/ablation.sh --prefix pilot --submit -- --limit 50   # cheap pilot
+SEEDS="1 2 3" bash slurm/ablation.sh --submit                  # full grid, three runs per setup
+bash slurm/ablation.sh --score                                 # ranking and effect of each option
+```
+
+The grid is agent (2) x learning (3) x schema (2), so 12 jobs per seed. `--extra` adds global memory and
+no evidence for both agents; global memory answers one question at a time and takes much longer. Repeating
+the `--submit` command resumes unfinished runs and skips finished or queued ones.
+
+The score has two parts, also written to `runs/ablation.md` and `runs/ablation.csv`. The ranking lists
+every setup with its accuracy, spread and cost. The effects compare only runs that differ in a single option, with
+an interval from resampling questions. Runs with other differences, such as the model, are refused.
+
+`--limit` uses the same random sample of questions for every setup and seed. Small pilots mainly show that
+everything works: with 50 questions, one question is worth 2 points.
+
 ## Data and scoring
 
 - `--split minidev` (default): 500 questions, October 2026 release, pinned by revision and checksum.

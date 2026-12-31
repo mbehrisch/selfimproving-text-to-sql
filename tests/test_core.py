@@ -193,6 +193,15 @@ def test_dead_server_stops_the_run_and_is_retried_on_resume(data, tmp_path, mode
     assert len(records) == 6 and not any(r["infra"] for r in records)
 
 
+def test_limit_picks_the_same_questions_for_every_seed(data, tmp_path, model_server):
+    model_server.reply = lambda body: {"content": "```sql\nSELECT 1\n```"}
+    picked = []
+    for seed in ("1", "2"):
+        run(data, tmp_path, model_server, f"l{seed}", "--learn", "off", "--limit", "3", "--seed", seed)
+        picked.append({r["qid"] for r in read_records(tmp_path / "runs" / f"l{seed}")})
+    assert len(picked[0]) == 3 and picked[0] == picked[1]
+
+
 def test_check_data(data, capsys):
     assert main(["check-data", "--split", "dev", "--data", str(data)]) == 0
     assert "0 gold queries fail" in capsys.readouterr().out
