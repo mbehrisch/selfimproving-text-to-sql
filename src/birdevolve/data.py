@@ -12,6 +12,8 @@ from pathlib import Path
 SPLITS = {
     "dev": ("dev.json", "dev_databases"),
     "train": ("train.json", "train_databases"),
+    # BIRD's own selection of 6,601 training questions with checked gold queries.
+    "train-filtered": ("train_filtered.jsonl", "train_databases"),
     # Mini-Dev questions run against the ordinary dev databases.
     "minidev": ("mini_dev_sqlite.jsonl", "dev_databases"),
 }

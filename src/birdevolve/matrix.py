@@ -124,6 +124,60 @@ def curve(pairs: list[tuple[dict, dict]]) -> dict | None:
     return {"points": points, "growth": statistics.fmean(growth) if growth else 0.0, "p": sign_flip(growth)}
 
 
+def growth(runs: list[dict]) -> dict:
+    """Frozen checkpoints tested on the same questions: accuracy and failure modes by experience.
+
+    One trend test answers whether more experience helps: the slope over the order of the checkpoints,
+    taken per database and averaged over seeds. Order is used because the steps between checkpoints grow.
+    """
+    grid = {(r["seed"], r["config"]["checkpoint"]): r for r in runs}
+    if len(grid) != len(runs):
+        raise SystemExit("two runs share a seed and a checkpoint")
+    steps = sorted({c for _, c in grid})
+    seeds = [s for s in dict.fromkeys(s for s, _ in grid) if all((s, c) in grid for c in steps)]
+    left_out = [f"seed {s}: not all checkpoints are tested" for s in dict.fromkeys(s for s, _ in grid)
+                if s not in seeds]
+    if len(steps) < 2 or not seeds:
+        raise SystemExit("needs at least two checkpoints and one seed that has all of them")
+    databases = sorted({r["db_id"] for r in grid[seeds[0], steps[0]]["records"].values()})
+    middle = (len(steps) - 1) / 2
+    spread = sum((i - middle) ** 2 for i in range(len(steps)))
+
+    def rates(hit) -> tuple[dict, list[float], int]:
+        """Per database and checkpoint: percent of answers for which hit(record) holds."""
+        by_db = {db: [] for db in databases}
+        overall, events = [], 0
+        for c in steps:
+            records = [r for s in seeds for r in grid[s, c]["records"].values()]
+            events += sum(map(hit, records))
+            overall.append(100 * statistics.fmean(map(hit, records)))
+            for db in databases:
+                by_db[db].append(100 * statistics.fmean(hit(r) for r in records if r["db_id"] == db))
+        return by_db, overall, events
+
+    def trend(by_db: dict) -> dict:
+        slopes = [sum((i - middle) * v for i, v in enumerate(values)) / spread for values in by_db.values()]
+        return {"slope": statistics.fmean(slopes), "p": sign_flip(slopes),
+                "up": sum(v > 1e-9 for v in slopes), "down": sum(v < -1e-9 for v in slopes)}
+
+    by_db, overall, _ = rates(lambda r: bool(r["correct"]))
+    per_seed = {s: [100 * statistics.fmean(bool(r["correct"]) for r in grid[s, c]["records"].values())
+                    for c in steps] for s in seeds}
+    modes = {}
+    for mode in MODES:
+        mode_db, rate, events = rates(lambda r, mode=mode: _mode(r) == mode)
+        if events:
+            modes[mode] = {"rates": rate, "events": events, **trend(mode_db)}
+    adjusted = holm({m: r["p"] for m, r in modes.items() if r["events"] >= MIN_EVENTS})
+    for mode, r in modes.items():
+        r["p_adjusted"] = adjusted.get(mode)
+        r["verdict"] = ("too few" if mode not in adjusted else "not shown" if adjusted[mode] >= 0.05
+                        else "improves" if r["slope"] < 0 else "worsens")
+    return {"steps": steps, "seeds": len(seeds), "databases": databases, "left_out": left_out,
+            "questions": len(grid[seeds[0], steps[0]]["records"]), "accuracy": overall,
+            "per_seed": per_seed, "by_db": by_db, "trend": trend(by_db), "modes": modes}
+
+
 def _items(columns: dict | None, level: str) -> set:
     columns = columns or {}
     if level == "tables":

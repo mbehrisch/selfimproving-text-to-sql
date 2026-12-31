@@ -8,6 +8,8 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
+from .evaluate import pending
+
 # Option -> its values; the first is the reference the others are compared with.
 FACTORS = {
     "agent": ["builtin", "hermes"],
@@ -34,7 +36,7 @@ def load(paths: list[Path], read_records, free: tuple = (), unique: bool = True)
             continue
         config = json.loads((path / "config.json").read_text("utf-8"))
         records = {r["qid"]: r for r in read_records(path)}
-        done = sum(not r.get("infra") for r in records.values())
+        done = sum(not pending(r) for r in records.values())
         if done < config["questions"]:
             remarks.append(f"{path.name}: {done} of {config['questions']} questions done")
             continue

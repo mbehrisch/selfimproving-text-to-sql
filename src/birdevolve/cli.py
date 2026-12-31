@@ -1,4 +1,4 @@
-"""bird run | report | compare | ablation | matrix | label-sample | lessons | check-data"""
+"""bird run | report | compare | ablation | matrix | growth | label-sample | lessons | check-data"""
 from __future__ import annotations
 
 import argparse
@@ -109,6 +109,36 @@ def make_llm(args) -> LLM:
     return LLM(args.base_url, args.model, args.api_key, args.temperature, args.max_tokens)
 
 
+def learned_state(args, key: str) -> Path:
+    """Where to start from. A global memory can serve every database, also in parallel."""
+    source = Path(args.memory_from)
+    try:
+        scope = json.loads((source / "config.json").read_text("utf-8"))["memory_scope"]
+    except FileNotFoundError:
+        raise SystemExit(f"{source} is not a run") from None
+    state = source / "shards" / ("global" if scope == "global" else key)
+    if args.checkpoint is not None:
+        state = state / "checkpoints" / str(args.checkpoint)
+    if not state.is_dir():
+        raise SystemExit(f"no learned state at {state}")
+    return state
+
+
+def save_checkpoints(agent_cls, save_at: list[int] | None, shard: Path, answered: int) -> None:
+    """Keep the memory as it is after the first `answered` questions.
+
+    Called before each open question, so a job killed between learning and saving catches up on resume.
+    """
+    for number in save_at or []:
+        target = shard / "checkpoints" / str(number)
+        if number <= answered and not target.exists():
+            partial = target.with_name(f"{number}.partial")
+            shutil.rmtree(partial, ignore_errors=True)
+            partial.mkdir(parents=True)
+            copy_state(agent_cls, shard, partial)
+            partial.rename(target)
+
+
 def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: threading.Event) -> None:
     shard = run / "shards" / key
     results = shard / "results.jsonl"
@@ -117,12 +147,11 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
     shard.mkdir(parents=True, exist_ok=True)
     frozen = None
     if args.memory_from:
-        frozen = Path(args.memory_from) / "shards" / ("global" if args.memory_scope == "global" else key)
-        if not frozen.is_dir():
-            raise SystemExit(f"no learned state at {frozen}; --memory-scope must match the source run")
+        frozen = learned_state(args, key)
         if fresh or args.learn == "off":
             copy_state(cls, frozen, shard)
-    done = {r["qid"] for r in read_records(run) if not r.get("infra")}
+    earlier = {r["qid"]: r for r in read_records(run)}
+    done = {qid for qid, r in earlier.items() if not evaluate.pending(r)}
     agent = make_agent(args, shard)
     selector = make_llm(args) if args.schema == "select" else None
     failures_in_a_row = 0
@@ -131,6 +160,7 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             return
         if q.qid in done:
             continue
+        save_checkpoints(cls, args.save_at, shard, position)
         path = db_file(db_root, q.db_id)
         evidence = "" if args.no_evidence else q.evidence
         started, infra, selection = time.monotonic(), None, None
@@ -154,7 +184,7 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
         # by an agent that has already seen its feedback.
         append(results, {
             "qid": q.qid, "db_id": q.db_id, "difficulty": q.difficulty, "sql": solved["sql"],
-            **verdict, "infra": infra, "attempts": len(solved["trace"]), "tokens": solved["tokens"] + (selection["tokens"] if selection else 0),
+            **verdict, "infra": infra, "tries": earlier.get(q.qid, {}).get("tries", 0) + 1, "attempts": len(solved["trace"]), "tokens": solved["tokens"] + (selection["tokens"] if selection else 0),
             "schema_chosen": selection and selection["chosen"], "schema_missing": gaps,
             # For analysis only: how many questions this memory had before, and columns read or picked.
             "position": position, "shard_size": len(questions),
@@ -183,9 +213,14 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
                     "after": q.qid, "signal": failures.signal(solved["trace"]), "changes": learned})
             except InfraError as exc:
                 append(shard / "learning.jsonl", {"after": q.qid, "error": str(exc)})
+    save_checkpoints(cls, args.save_at, shard, len(questions))
 
 
 def cmd_run(args) -> int:
+    if args.save_at and args.memory_scope != "global":
+        raise SystemExit("--save-at needs --memory-scope global: one memory, so that N questions means one thing")
+    if args.checkpoint is not None and not args.memory_from:
+        raise SystemExit("--checkpoint needs --memory-from")
     questions, db_root = load(args.data, args.split)
     if args.db:
         questions = [q for q in questions if q.db_id in args.db]
@@ -197,10 +232,19 @@ def cmd_run(args) -> int:
         random.Random(args.seed).shuffle(questions)
     if not questions:
         raise SystemExit("no questions selected")
+    if args.save_at and max(args.save_at) > len(questions):
+        raise SystemExit(f"--save-at {max(args.save_at)} is more than the {len(questions)} questions of this run")
     if args.db_root:
         db_root = Path(args.db_root)
     for db_id in {q.db_id for q in questions}:
         db_file(db_root, db_id)
+
+    shards = defaultdict(list)
+    for q in questions:
+        shards["global" if args.memory_scope == "global" else q.db_id].append(q)
+    if args.memory_from:
+        for key in shards:
+            learned_state(args, key)  # stop here, and not halfway, when it is missing
 
     run = Path(args.runs) / args.name
     # Everything that changes the result must stay fixed when a run is resumed.
@@ -216,9 +260,6 @@ def cmd_run(args) -> int:
     else:
         config_file.write_text(json.dumps(config, indent=2), "utf-8")
 
-    shards = defaultdict(list)
-    for q in questions:
-        shards["global" if args.memory_scope == "global" else q.db_id].append(q)
     stop, failed = threading.Event(), False
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(run_shard, args, run, key, group, db_root, stop): key
@@ -239,7 +280,7 @@ def write_report(run: Path, total: int) -> str:
     records = read_records(run)
     text = evaluate.summary(records, total)
     config = json.loads((run / "config.json").read_text("utf-8"))
-    if config["learn"] == "gold" and config["split"] != "train":
+    if config["learn"] == "gold" and not config["split"].startswith("train"):
         text += ("\nNOTE: gold feedback was used on this split. This is an online-learning score, "
                  "not comparable with BIRD leaderboard numbers.")
     (run / "report.txt").write_text(text + "\n", "utf-8")
@@ -287,12 +328,12 @@ def cmd_matrix(args) -> int:
     """Failure modes by database, without and with learning."""
     sides, notes = [], []
     base, new = [Path(p) for p in args.base], [Path(p) for p in args.new]
-    runs, remarks = ablation.load(base + new, read_records, free=("memory_from",), unique=False)
+    runs, remarks = ablation.load(base + new, read_records, free=("memory_from", "checkpoint"), unique=False)
     for paths in (base, new):
         sides.append([r for r in runs if r["path"] in paths])
     pairs = matrix.pair(*sides)
     learned = [b for _, b in pairs]
-    if any(b["config"]["learn"] == "gold" and b["config"]["split"] != "train" for b in learned):
+    if any(b["config"]["learn"] == "gold" and not b["config"]["split"].startswith("train") for b in learned):
         notes.append("Learning used gold queries of earlier questions in this split. This shows online learning and "
                      "is not a leaderboard score.")
     if len(pairs) < 3:
@@ -302,7 +343,8 @@ def cmd_matrix(args) -> int:
     if len(databases) < 9:
         notes.append(f"Only {len(databases)} databases: too few to show reliability across databases.")
     notes += [f"Left out: {r}" for r in remarks]
-    describe = [" ".join(f"{k}={sides[i][0]['config'][k]}" for k in ("agent", "learn", "schema")) for i in (0, 1)]
+    describe = [" ".join(f"{k}={sides[i][0]['config'][k]}" for k in ("agent", "learn", "schema", "checkpoint")
+                         if sides[i][0]["config"].get(k) is not None) for i in (0, 1)]
     result = {
         "failures": matrix.failure_matrix(pairs), "flow": matrix.flow(pairs),
         # With frozen memory nothing is learned on the way, so there is no curve to draw.
@@ -319,6 +361,34 @@ def cmd_matrix(args) -> int:
     out = Path(args.out)
     out.write_text(showcase.html(result, args.title), "utf-8")
     print(showcase.text(result))
+    print(f"\nFull report: {out}")
+    return 0
+
+
+def cmd_growth(args) -> int:
+    """Accuracy and failure modes on fixed questions, by how much the agent had learned before."""
+    paths = [Path(p) for p in args.run]
+    runs, remarks = ablation.load(paths, read_records, free=("memory_from", "checkpoint"), unique=False)
+    if any(r["config"].get("checkpoint") is None or r["config"]["learn"] != "off" for r in runs):
+        raise SystemExit("growth needs runs with --checkpoint and --learn off")
+    if len({r["setup"] for r in runs}) > 1:
+        raise SystemExit("give runs of one setup; compare agents with separate reports")
+    result = matrix.growth(runs)
+    first = runs[0]["config"]
+    notes = [f"Left out: {r}" for r in [*remarks, *result["left_out"]]]
+    trained = {r["db_id"] for source in {r["config"]["memory_from"] for r in runs} for r in read_records(Path(source))}
+    if shared := sorted(trained & set(result["databases"])):
+        notes.insert(0, f"NOT UNSEEN: the agent also learned on {', '.join(shared)}, so this does not show transfer.")
+    elif not trained:
+        notes.insert(0, "The learning runs were not found, so it is unchecked whether the test databases are unseen.")
+    if result["seeds"] < 3:
+        notes.append(f"Only {result['seeds']} seed(s). Each seed learns in another order, so use at least three.")
+    summary = (f"{result['seeds']} learning run(s), each tested frozen on the same {result['questions']} questions from "
+               f"{len(result['databases'])} databases. Agent: {first['agent']}, schema: {first['schema']}, "
+               f"model: {first['model']}.")
+    out = Path(args.out)
+    out.write_text(showcase.growth_html(result, args.title, summary, notes), "utf-8")
+    print(showcase.growth_text(result, summary, notes))
     print(f"\nFull report: {out}")
     return 0
 
@@ -408,6 +478,10 @@ def parser() -> argparse.ArgumentParser:
                    help="db: one memory per database, solved in parallel; global: one memory, sequential")
     p.add_argument("--memory-from", metavar="RUN", help="start from what an earlier run learned; "
                    "with --learn off that knowledge stays frozen")
+    p.add_argument("--checkpoint", type=int, metavar="N",
+                   help="with --memory-from: use its memory as it was after N questions")
+    p.add_argument("--save-at", type=int, nargs="+", metavar="N",
+                   help="keep a copy of the memory after N questions; needs --memory-scope global")
     p.add_argument("--split", choices=list(SPLITS), default="minidev")
     p.add_argument("--db", action="append", help="only this database (repeatable)")
     p.add_argument("--limit", type=int, help="only N questions: a fixed random sample")
@@ -452,6 +526,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--title", default="What the text-to-SQL agent learns")
     p.add_argument("--out", default="runs/matrix.html")
     p.set_defaults(func=cmd_matrix)
+
+    p = sub.add_parser("growth", help="test accuracy by number of questions learned from (HTML report)",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("run", nargs="+", help="test runs made with --memory-from RUN --checkpoint N --learn off")
+    p.add_argument("--title", default="Does experience carry over to unseen databases?")
+    p.add_argument("--out", default="runs/growth.html")
+    p.set_defaults(func=cmd_growth)
 
     p = sub.add_parser("label-sample", help="export wrong answers to label by hand, to test the failure labels",
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)

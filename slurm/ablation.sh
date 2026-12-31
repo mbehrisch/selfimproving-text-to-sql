@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 SEEDS="${SEEDS:-1}" HOURS="${HOURS:-12}"
 . "$REPO/slurm/env.sh"
-BIRD="$VENVS/agent/bin/bird"
+. "$REPO/slurm/submit.sh"
 
 if [ "$action" = score ]; then exec "$BIRD" ablation "runs/$prefix"-*; fi
 
@@ -47,28 +47,10 @@ for seed in $SEEDS; do
     done
 done
 
-todo=0
 for line in "${plan[@]}"; do
     name="${line%% *}"
     read -ra options <<<"${line#* }"
-    if [ -e "runs/$name/config.json" ]; then
-        case "$("$BIRD" report "runs/$name")" in
-            *INCOMPLETE*|"no finished"*) ;;
-            *) echo "done      $name"; continue ;;
-        esac
-    fi
-    # Two jobs writing to one run would corrupt it.
-    if command -v squeue >/dev/null && [ -n "$(squeue -h -u "$USER" -n "$name")" ]; then
-        echo "in queue  $name"; continue
-    fi
-    todo=$((todo + 1))
-    if [ "$action" = submit ]; then
-        id="$(sbatch --parsable --job-name="$name" --time="$HOURS:00:00" slurm/run.sbatch --name "$name" "${options[@]}" "$@")"
-        echo "submitted $name (job $id)"
-    else
-        echo "to run    $name  ${options[*]} $*"
-    fi
+    launch "$name" "$HOURS" "" "${options[@]}" "$@"
 done
 echo
-echo "$todo jobs of at most $HOURS hours: up to $((todo * HOURS * 192)) SBU at 192 per H100 hour"
-if [ "$action" = plan ]; then echo "Nothing was submitted. Add --submit to start."; fi
+summary
