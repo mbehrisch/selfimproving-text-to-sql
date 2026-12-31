@@ -1,4 +1,4 @@
-"""bird run | report | compare | check-data"""
+"""bird run | report | compare | lessons | check-data"""
 from __future__ import annotations
 
 import argparse
@@ -13,8 +13,8 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import evaluate, prompts
-from .builtin_agent import BuiltinAgent
+from . import evaluate, failures, prompts
+from .builtin_agent import BuiltinAgent, Playbook
 from .data import SPLITS, db_file, load
 from .hermes_agent import HermesAgent
 from .llm import LLM, InfraError
@@ -62,19 +62,22 @@ def copy_state(agent_cls, source: Path, target: Path) -> None:
 
 def feedback(learn: str, solved: dict, verdict: dict, gold: str) -> str | None:
     """What the agent may learn from, or None when there is nothing to learn."""
-    failures = sum(not t["ok"] for t in solved["trace"])
+    failed = sum(not t["ok"] for t in solved["trace"])
+    hint = failures.signal(solved["trace"])
+    hint = f" Likely category: {hint}." if hint else ""
     empty = bool(solved["trace"]) and solved["trace"][-1]["empty"]
     if learn == "execution":
         # Uses only what the database itself said, never the gold answer.
-        if failures or empty or not solved["sql"]:
-            return (f"{failures} attempt(s) failed to execute"
+        if failed or empty or not solved["sql"]:
+            return (f"{failed} attempt(s) failed to execute"
                     + ("; the last query returned no rows" if empty else "")
-                    + ". Whether the submitted query is correct is unknown.")
+                    + ". Whether the submitted query is correct is unknown." + hint)
     elif learn == "gold":
         if not verdict["correct"]:
-            return f"The submitted query is WRONG ({verdict['why']}). The reference query is:\n{gold}"
-        if failures:
-            return f"The submitted query is correct, but {failures} attempt(s) failed on the way."
+            return (f"The submitted query is WRONG ({verdict['why']}). Likely category: "
+                    f"{verdict['category']}. The reference query is:\n{gold}")
+        if failed:
+            return f"The submitted query is correct, but {failed} attempt(s) failed on the way." + hint
     return None
 
 
@@ -122,6 +125,8 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
         verdict = evaluate.score(path, solved["sql"], q.gold, args.eval_timeout)
         if infra:
             verdict = {"correct": False, "why": "agent failure"}
+        verdict["category"] = None if verdict["correct"] else failures.diagnose(
+            path, solved["sql"], q.gold, verdict["why"])
         # Stored before learning: a crash must never let a question be answered again
         # by an agent that has already seen its feedback.
         append(results, {
@@ -145,7 +150,8 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             try:
                 learned = agent.reflect(prompts.experience(
                     q.db_id, q.question, evidence, solved["sql"], solved["trace"], text))
-                append(shard / "learning.jsonl", {"after": q.qid, "changes": learned})
+                append(shard / "learning.jsonl", {
+                    "after": q.qid, "signal": failures.signal(solved["trace"]), "changes": learned})
             except InfraError as exc:
                 append(shard / "learning.jsonl", {"after": q.qid, "error": str(exc)})
 
@@ -224,6 +230,16 @@ def cmd_compare(args) -> int:
     return 0
 
 
+def cmd_lessons(args) -> int:
+    """What a run has learned, per memory and failure category."""
+    for shard in sorted(Path(args.run).glob("shards/*")):
+        playbook = Playbook(shard / "playbook.json").render()
+        notes = [f"# {p.relative_to(shard)}\n{p.read_text('utf-8', 'replace').strip()}"
+                 for part in HermesAgent.state for p in sorted((shard / part).rglob("*.md"))]
+        print(f"=== {shard.name}\n" + ("\n\n".join(filter(None, [playbook, *notes])) or "(nothing learned)") + "\n")
+    return 0
+
+
 def cmd_check(args) -> int:
     """Gold scored against gold: finds missing databases and gold queries that cannot pass."""
     questions, db_root = load(args.data, args.split)
@@ -287,6 +303,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("a")
     p.add_argument("b")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("lessons", help="show what a run has learned, by failure category")
+    p.add_argument("run")
+    p.set_defaults(func=cmd_lessons)
 
     p = sub.add_parser("check-data", help="verify databases and gold queries")
     p.add_argument("--split", choices=list(SPLITS), default="minidev")

@@ -6,23 +6,32 @@ import re
 from pathlib import Path
 
 from . import prompts
+from .failures import CATEGORIES, signal
 from .db import execute, format_result, render_schema
 from .llm import LLM, extract_sql
 
-MAX_LESSONS = 40
+MAX_PER_CATEGORY = 6
 
 
 class Playbook:
-    """A short numbered list of lessons that the model edits with add/replace/remove."""
+    """Numbered lessons filed by failure category; the model edits them with add/replace/remove."""
 
     def __init__(self, path: Path):
         self.path = path
-        self.lessons: dict[int, str] = {}
+        self.lessons: dict[int, dict] = {}  # id -> {"category", "text"}
         if path.exists():
             self.lessons = {int(k): v for k, v in json.loads(path.read_text("utf-8")).items()}
 
-    def render(self) -> str:
-        return "\n".join(f"[{k}] {v}" for k, v in self.lessons.items())
+    def render(self, only: str | None = None) -> str:
+        parts = []
+        for name in [only] if only else CATEGORIES:
+            lines = [f"[{k}] {v['text']}" for k, v in self.lessons.items() if v["category"] == name]
+            if lines:
+                parts.append(f"## {name}\n" + "\n".join(lines))
+        return "\n".join(parts)
+
+    def _full(self, category: str) -> bool:
+        return sum(v["category"] == category for v in self.lessons.values()) >= MAX_PER_CATEGORY
 
     def apply(self, ops: list) -> list[str]:
         done = []
@@ -34,18 +43,24 @@ class Playbook:
                 key = int(op.get("id"))
             except (TypeError, ValueError):
                 key = None
-            if kind == "add" and text and text not in self.lessons.values():
-                if len(self.lessons) >= MAX_LESSONS:
+            old = self.lessons.get(key)
+            category = op.get("category") or (old or {}).get("category")
+            if kind == "remove" and old:
+                category, text = old["category"], self.lessons.pop(key)["text"]
+            elif not text or category not in CATEGORIES:
+                continue
+            elif kind == "add" and all(text != v["text"] for v in self.lessons.values()):
+                if self._full(category):
                     continue  # the model must replace or remove first
                 key = max(self.lessons, default=0) + 1
-                self.lessons[key] = text
-            elif kind == "replace" and key in self.lessons and text:
-                self.lessons[key] = text
-            elif kind == "remove" and key in self.lessons:
-                text = self.lessons.pop(key)
+                self.lessons[key] = {"category": category, "text": text}
+            elif kind == "replace" and old:
+                if category != old["category"] and self._full(category):
+                    continue
+                self.lessons[key] = {"category": category, "text": text}
             else:
                 continue
-            done.append(f"{kind} [{key}] {text}")
+            done.append(f"{kind} [{key}] {category}: {text}")
         if done:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.lessons, indent=1, ensure_ascii=False), "utf-8")
@@ -94,11 +109,14 @@ class BuiltinAgent:
                 # An empty result may be right, so it is questioned once and then accepted.
                 if result["rows"] or repeated:
                     break
+            # Repeat the lessons on this kind of failure where they are needed.
+            known = self.playbook.render(signal(trace[-1:])) if self.use_memory else ""
             messages += [
                 {"role": "assistant", "content": f"```sql\n{sql}\n```"},
                 {"role": "user", "content": (
                     f"{trace[-1]['result']}\n\nFix the query. If you are sure that an empty result "
-                    "is right, repeat the same query. Reply with one ```sql block.")},
+                    "is right, repeat the same query. Reply with one ```sql block."
+                    + (f"\n\nLessons on this kind of failure:\n{known}" if known else ""))},
             ]
         return {"sql": best or trace[-1]["sql"], "trace": trace, "tokens": tokens}
 
@@ -106,8 +124,8 @@ class BuiltinAgent:
         reply, _ = self.llm.chat([
             {"role": "system", "content": (
                 "You maintain a playbook for a text-to-SQL agent.\n" + prompts.LESSON_RULES +
-                f"\nThe playbook holds at most {MAX_LESSONS} lessons. Reply with only a JSON list of edits: "
-                '[{"op":"add","text":"..."},{"op":"replace","id":3,"text":"..."},{"op":"remove","id":3}] or [].')},
+                f"\nEach category holds at most {MAX_PER_CATEGORY} lessons. Reply with only a JSON list of edits: "
+                '[{"op":"add","category":"schema","text":"..."},{"op":"replace","id":3,"text":"..."},{"op":"remove","id":3}] or [].')},
             {"role": "user", "content": (
                 f"Current playbook:\n{self.playbook.render() or '(empty)'}\n\n{experience}")},
         ])

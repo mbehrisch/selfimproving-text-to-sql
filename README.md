@@ -8,7 +8,7 @@ Two agents share the same prompts, database access and scoring:
 
 - `hermes`: [Hermes Agent](https://github.com/NousResearch/hermes-agent) solves each question through
   database tools and keeps what it learns in its own memory and skills.
-- `builtin`: a small generate, execute, repair loop with a playbook of at most 40 lessons. It is
+- `builtin`: a small generate, execute, repair loop with a playbook of lessons. It is
   faster and serves as the comparison for Hermes.
 
 The model runs inside the job with vLLM, so no API key is needed.
@@ -70,6 +70,32 @@ Hermes gets database tools and no shell or file access, so it cannot read the go
 
 Sampling is random by default, because the model's authors advise against greedy decoding. Repeat runs
 and vary `--seed` (question order) before drawing conclusions from small differences.
+
+## Failure categories
+
+Lessons are filed by the kind of mistake they prevent: `schema`, `join`, `value_filter`, `aggregation`,
+`calculation`, `output`, `interpretation`, `syntax`, `timeout` and `no_answer`. The definitions are in
+`src/birdevolve/failures.py`; edit them there to change the taxonomy everywhere.
+
+- `builtin` keeps at most 6 lessons per category, so one frequent mistake cannot crowd out the others.
+  After a failed attempt, the lessons for that kind of failure are repeated in the repair prompt.
+- `hermes` is told to mark memory entries with the category and to keep one skill per category, such as
+  `sql-value-filter`. Hermes manages its own notes, so this is a convention and not enforced.
+
+Rules suggest a category and the model may choose another when it writes the lesson. In `execution` mode
+the suggestion uses only the agent's own errors and empty results. Every wrong answer is also labelled by
+comparing it with the gold query. These labels are approximate, are the same rules for every run, and are
+not shown to the agent except with `--learn gold`.
+
+As a check, the rules were run on predictions that BIRD published for the 2025 Mini-Dev. Of the wrong
+answers, 104 of 288 (GPT-4 Turbo) and 85 of 298 (Llama 3 70B) raised an error, timed out or returned
+nothing. The rest ran normally with a wrong result, which `--learn execution` cannot notice. The rules
+left 25 and 22 answers as `unclear`.
+
+```bash
+$BIRD lessons runs/hermes-exec                    # what was learned, by category
+$BIRD compare runs/hermes-off runs/hermes-exec    # also shows failures by category
+```
 
 ## Data and scoring
 
