@@ -25,8 +25,8 @@ def _label(setup: tuple) -> str:
     return " ".join(parts + [text for (key, value), text in LABELS.items() if named[key] == value])
 
 
-def load(paths: list[Path], read_records) -> tuple[list[dict], list[str]]:
-    """Finished runs, and a remark for each run that is left out."""
+def load(paths: list[Path], read_records, free: tuple = (), unique: bool = True) -> tuple[list[dict], list[str]]:
+    """Finished runs, and a remark for each run that is left out. `free` names options that may differ too."""
     runs, remarks, common, first = [], [], None, None
     for path in paths:
         if not (path / "config.json").exists():
@@ -39,17 +39,17 @@ def load(paths: list[Path], read_records) -> tuple[list[dict], list[str]]:
             remarks.append(f"{path.name}: {done} of {config['questions']} questions done")
             continue
         # Runs may differ in the options under study and in the seed, and in nothing else.
-        fixed = {k: v for k, v in config.items() if k not in FACTORS and k != "seed"}
+        fixed = {k: v for k, v in config.items() if k not in FACTORS and k not in ("seed", *free)}
         if common is None:
             common, first = fixed, path.name
         different = sorted(k for k in fixed.keys() | common.keys() if fixed.get(k) != common.get(k))
         if different or (runs and records.keys() != runs[0]["records"].keys()):
             raise SystemExit(f"{path.name} and {first} are not comparable; they differ in "
                              f"{', '.join(different) or 'their questions'}")
-        runs.append({"name": path.name, "setup": tuple(config[f] for f in FACTORS),
+        runs.append({"name": path.name, "path": path, "config": config, "setup": tuple(config[f] for f in FACTORS),
                      "seed": config["seed"], "records": records})
     seen = {}
-    for run in runs:
+    for run in runs if unique else []:
         key = (run["setup"], run["seed"])
         if key in seen:
             raise SystemExit(f"{seen[key]} and {run['name']} have the same options and seed")

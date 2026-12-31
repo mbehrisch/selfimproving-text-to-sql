@@ -78,6 +78,22 @@ def touches(db_path: str | Path, sql: str, timeout: float) -> dict:
     return {"width": width, "columns": columns, "functions": functions}
 
 
+def columns_read(db_path: str | Path, sql: str, timeout: float = 5.0) -> dict[str, list[str]] | None:
+    """Tables and columns a query reads, or None when it does not compile."""
+    try:
+        read = touches(db_path, sql, timeout)["columns"] if sql.strip() else None
+    except (sqlite3.Error, sqlite3.Warning, ValueError):
+        return None
+    if read is None:
+        return None
+    out: dict[str, list[str]] = {}
+    for table, column in sorted(read):
+        names = out.setdefault(table, [])
+        if column not in ("", "rowid"):
+            names.append(column)
+    return out
+
+
 def _integer_division(sql: str) -> bool:
     """Divides without any cast or decimal number, so SQLite may drop the fraction."""
     return "/" in sql and not re.search(r"\bcast\s*\(|\d\.\d", sql, re.I)

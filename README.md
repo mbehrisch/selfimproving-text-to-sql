@@ -133,6 +133,38 @@ an interval from resampling questions. Runs with other differences, such as the 
 `--limit` uses the same random sample of questions for every setup and seed. Small pilots mainly show that
 everything works: with 50 questions, one question is worth 2 points.
 
+## Failure matrix: does it learn, and where?
+
+```bash
+$BIRD matrix --base runs/abl-hermes-off-full-s* --new runs/abl-hermes-execution-full-s*
+```
+
+This compares runs without and with learning on the same questions and writes `runs/matrix.html`, one page
+to open or share. It shows:
+
+- **Failure mode by database**: the change in failures per 100 questions. A mode is called reliably improved only
+  if it falls across databases (sign-flip test over databases, Holm-corrected for the number of modes).
+- **Learning curve**: accuracy of both arms by the share of questions a memory has seen. Both arms answer the
+  same questions, so difficulty cancels out in the gap.
+- **Fixed or replaced**: what each failure turned into.
+- **Retrieval**: precision, recall and F1 of tables and columns, for the schema selection and the final query.
+- **Noticing**: how many wrong answers show an error or empty result, which is all that `execution` can use.
+
+In a simulation of the 11 Mini-Dev databases, false claims appeared in about 5% of experiments. A failure mode
+that was halved was found in 87% of cases with three seeds and in 49% with one. A drop of a quarter was found in
+only 29% with three seeds, so "not shown" does not mean "no effect". The training split has more databases and
+gives stronger evidence.
+
+The failure labels come from rules, so check them before relying on them. Export a sample, fill in the `label`
+column by hand, and add precision, recall and a confusion matrix of the rules to the page:
+
+```bash
+$BIRD label-sample runs/abl-hermes-off-full-s1
+$BIRD matrix --base ... --new ... --labels runs/labels.csv
+```
+
+Runs made before this feature lack the data for the curve and retrieval parts.
+
 ## Data and scoring
 
 - `--split minidev` (default): 500 questions, October 2026 release, pinned by revision and checksum.
