@@ -1,0 +1,84 @@
+"""BIRD execution accuracy (EX) and paired comparison of runs.
+
+EX follows the official script: a prediction is correct when the *set* of its
+rows equals the set of gold rows, with one time limit for both queries.
+"""
+from __future__ import annotations
+
+import math
+import sqlite3
+import time
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+
+from .db import connect
+
+
+def score(db_path: str | Path, predicted: str, gold: str, timeout: float = 30.0) -> dict:
+    deadline = time.monotonic() + timeout
+    try:
+        with closing(connect(db_path, deadline)) as conn:
+            expected = set(conn.execute(gold))
+    except (sqlite3.Error, sqlite3.Warning) as exc:
+        # Counts as wrong, as in the official script, but is worth knowing about.
+        return {"correct": False, "why": f"gold query failed: {exc}"}
+    if not (predicted or "").strip():
+        return {"correct": False, "why": "no SQL"}
+    try:
+        with closing(connect(db_path, deadline)) as conn:
+            seen = set()
+            for row in conn.execute(predicted):
+                # Equivalent to comparing full sets, without holding a runaway join in memory.
+                if row not in expected:
+                    return {"correct": False, "why": "wrong result"}
+                seen.add(row)
+    except (sqlite3.Error, sqlite3.Warning, ValueError, OverflowError) as exc:
+        why = "timeout" if "interrupted" in str(exc) else f"error: {exc}"
+        return {"correct": False, "why": why}
+    ok = len(seen) == len(expected)
+    return {"correct": ok, "why": "ok" if ok else "wrong result"}
+
+
+def _rate(rows: list[dict]) -> str:
+    good = sum(r["correct"] for r in rows)
+    return f"{good:5d}/{len(rows):<5d} {100 * good / len(rows):6.2f}%"
+
+
+def summary(records: list[dict], total: int | None = None) -> str:
+    if not records:
+        return "no finished questions"
+    lines = [f"EX overall        {_rate(records)}"]
+    for field in ("difficulty", "db_id"):
+        groups = defaultdict(list)
+        for r in records:
+            groups[r[field]].append(r)
+        lines += [f"  {name:<27.27} {_rate(rows)}" for name, rows in sorted(groups.items())]
+    whys = defaultdict(int)
+    for r in records:
+        if not r["correct"]:
+            whys[r["why"].split(":")[0]] += 1
+    lines.append("failures: " + (", ".join(f"{k}={v}" for k, v in sorted(whys.items())) or "none"))
+    if total is not None and len(records) < total:
+        lines.append(f"INCOMPLETE: {len(records)} of {total} questions done; not a benchmark score yet")
+    return "\n".join(lines)
+
+
+def compare(a: list[dict], b: list[dict]) -> str:
+    """Paired comparison with an exact two-sided McNemar test."""
+    left = {r["qid"]: r["correct"] for r in a}
+    right = {r["qid"]: r["correct"] for r in b}
+    shared = left.keys() & right.keys()
+    if not shared:
+        return "the runs share no questions"
+    gained = sum(right[q] and not left[q] for q in shared)
+    lost = sum(left[q] and not right[q] for q in shared)
+    n = gained + lost
+    tail = sum(math.comb(n, k) for k in range(min(gained, lost) + 1))
+    p = min(1.0, 2 * tail / 2**n)
+    acc = [100 * sum(d[q] for q in shared) / len(shared) for d in (left, right)]
+    return (
+        f"shared questions: {len(shared)}\n"
+        f"A {acc[0]:.2f}%  B {acc[1]:.2f}%  difference {acc[1] - acc[0]:+.2f} points\n"
+        f"B fixed {gained}, B broke {lost}, McNemar exact p = {p:.4f}"
+    )
