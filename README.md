@@ -1,0 +1,121 @@
+# Self-improving text-to-SQL on BIRD
+
+Runs the [BIRD](https://bird-bench.github.io/) text-to-SQL benchmark on Snellius with an agent that
+learns while it works. When a query fails, the agent reflects on the failure and stores a lesson,
+which it uses for the following questions.
+
+Two agents share the same prompts, database access and scoring:
+
+- `hermes`: [Hermes Agent](https://github.com/NousResearch/hermes-agent) solves each question through
+  database tools and keeps what it learns in its own memory and skills.
+- `builtin`: a small generate, execute, repair loop with a playbook of at most 40 lessons. It is
+  faster and serves as the comparison for Hermes.
+
+The model runs inside the job with vLLM, so no API key is needed.
+
+## Run it on Snellius
+
+On a login node, from the root of this repository:
+
+```bash
+bash slurm/setup.sh            # two Python environments under ~/venvs/birdevolve
+bash slurm/download_data.sh    # BIRD dev, Mini-Dev and the model
+bash slurm/doctor.sh           # checks modules, partition, environments, data
+sbatch --time=01:00:00 slurm/run.sbatch --name smoke --limit 5
+```
+
+Then the comparison this repository is for:
+
+```bash
+sbatch slurm/run.sbatch --name hermes-off  --agent hermes --learn off
+sbatch slurm/run.sbatch --name hermes-exec --agent hermes --learn execution
+sbatch slurm/run.sbatch --name hermes-gold --agent hermes --learn gold
+```
+
+Submitting the same line again resumes a run that hit its time limit. To look at results:
+
+```bash
+BIRD=~/venvs/birdevolve/agent/bin/bird
+$BIRD report runs/hermes-exec
+$BIRD compare runs/hermes-off runs/hermes-exec    # paired, with McNemar's test
+$BIRD run --help
+```
+
+Settings such as the model, storage location or module names go in `slurm/local.env`; the variables
+are listed in `slurm/env.sh`. Slurm options can be given to `sbatch`, for example `--account`.
+
+## What the agent may learn from
+
+| `--learn` | The agent sees | Use |
+| --- | --- | --- |
+| `off` | nothing | baseline |
+| `execution` | its own SQL errors and empty results | learning without labels |
+| `gold` | also the reference query, after its answer is stored | upper bound, or training |
+
+With `gold`, every question is still answered before its reference query is shown. The score is
+therefore a valid online-learning result, but it is **not comparable with the BIRD leaderboard**.
+Related questions about the same database can profit from each other. For a comparable number, learn on
+the training split and then freeze the memory:
+
+```bash
+bash slurm/download_data.sh train
+sbatch slurm/run.sbatch --name learn --split train --learn gold --memory-scope global --limit 500 --seed 1
+sbatch slurm/run.sbatch --name frozen --learn off --memory-from runs/learn --memory-scope global --workers 1
+```
+
+`--memory-scope db` (the default) keeps one memory per database and solves databases in parallel.
+`global` keeps one memory for everything and runs one question at a time.
+
+Hermes gets database tools and no shell or file access, so it cannot read the gold queries from disk.
+
+Sampling is random by default, because the model's authors advise against greedy decoding. Repeat runs
+and vary `--seed` (question order) before drawing conclusions from small differences.
+
+## Data and scoring
+
+- `--split minidev` (default): 500 questions, October 2026 release, pinned by revision and checksum.
+  Scores are not comparable with results on the 2024 or 2025 Mini-Dev.
+- `--split dev`: 1,534 questions, the June 2024 archive. Gold queries 518 and 701 took more than 45
+  seconds in our check, so they count as wrong under BIRD's 30 second limit.
+- Execution accuracy follows the official script: the set of predicted rows must equal the set of gold
+  rows, with one 30 second limit for both queries. Runs also write `predict_<split>.json` in the format
+  of the official evaluation scripts.
+
+Each run directory holds `config.json`, `report.txt` and one folder per memory under `shards/`.
+There, `results.jsonl` has every attempt, `learning.jsonl` every change to the memory, and
+`playbook.json` or `home/memories` and `home/skills` what was learned.
+
+If the model server fails, the run stops after five failures in a row. Affected questions are marked,
+not learned from, and tried again on resume.
+
+## What was checked, and what was not
+
+Tested without a GPU: scoring on the real databases (all 500 Mini-Dev gold queries pass), the download
+script, and the complete job script with both agents, including kill and resume, against a stand-in for
+the model server.
+
+Not tested: anything on Snellius itself, and vLLM with the real model. SURF's documentation refuses
+automated access, so the partition, core counts, module names and the 14-day cleanup of
+`/scratch-shared` come from
+[another project's Snellius notes](https://github.com/Zare2001/ProjectWorldWide/blob/HEAD/sites/snellius.sh),
+which were read off the machine. `slurm/doctor.sh` checks the ones that matter. Compare the rest with the
+[SURF user guide](https://servicedesk.surf.nl/wiki/spaces/WIKI/pages/74227835/User+guide).
+
+- One H100 is a quarter node and is billed at 192 SBU per hour according to those notes, so the default
+  12 hour job costs up to 2,304 SBU.
+- vLLM 0.36 is built for CUDA 13. If `bird-<job>.vllm.log` reports that the driver is too old, set an
+  older `VLLM_VERSION` that supports the model.
+- The default model, `Qwen/Qwen3.8-27B-FP8`, has 31 GB of weights and is meant for an H100. It leaves too
+  little room for a 64k context on a 40 GB A100.
+
+## Relation to CROW-SQL
+
+[CROW-SQL](https://github.com/GameModes/CROW-SQL) gives its agent the last five failed queries for the
+current database. This project takes over that idea and extends it: failures become general lessons that
+persist, can be edited or removed, and can be carried to another run. No CROW-SQL code is used.
+
+## Development
+
+```bash
+pip install -e '.[hermes,dev]' && pytest
+```

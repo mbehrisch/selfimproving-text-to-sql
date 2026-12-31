@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "birdevolve"
+version = "0.1.0"
+description = "Self-improving text-to-SQL agents on the BIRD benchmark, runnable on Snellius"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+# The harness itself uses only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+hermes = ["hermes-agent[mcp]==0.19.0"]
+dev = ["pytest"]
+
+[project.scripts]
+bird = "birdevolve.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
