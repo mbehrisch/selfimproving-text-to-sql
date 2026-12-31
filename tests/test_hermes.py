@@ -19,7 +19,12 @@ def call(name, **arguments):
 
 
 def test_hermes_submits_and_learns(data, tmp_path, model_server):
+    selecting = []
+
     def reply(body):
+        if "You prepare the work" in body["messages"][0]["content"]:
+            selecting.append(LESSON in body["messages"][0]["content"])
+            return {"content": '{"hero": []}'}
         names = {t["function"]["name"] for t in body.get("tools") or []}
         turns = [m["role"] for m in body["messages"]].count("tool")
         submit = next((n for n in names if n.endswith("submit_sql")), None)
@@ -35,15 +40,16 @@ def test_hermes_submits_and_learns(data, tmp_path, model_server):
     model_server.reply = reply
     code = main(["run", "--name", "h", "--agent", "hermes", "--learn", "execution", "--split", "dev",
                  "--db", "alpha", "--limit", "2", "--data", str(data), "--runs", str(tmp_path / "runs"),
-                 "--base-url", model_server.url, "--model", "stub", "--agent-timeout", "120", "--temperature", "0"])
+                 "--base-url", model_server.url, "--model", "stub", "--agent-timeout", "120", "--temperature", "0", "--schema", "select"])
     records = read_records(tmp_path / "runs" / "h")
     assert code == 0, records
     assert [r["attempts"] for r in records] == [2, 1]
     assert records[0]["correct"]
+    assert selecting == [False, True]  # the [schema] note helps the next selection
     offered = {t["function"]["name"] for b in model_server.seen for t in b.get("tools") or []}
     # No tool may reach the file system, where the gold queries are.
     assert not offered & {"terminal", "read_file", "search_files", "execute_code", "process"}, offered
-    solving = [b for b in model_server.seen if any("submit_sql" in t["function"]["name"] for t in b["tools"])]
+    solving = [b for b in model_server.seen if any("submit_sql" in t["function"]["name"] for t in b.get("tools") or [])]
     assert all(b["temperature"] == 0 and b["max_tokens"] == 16384 for b in solving)
 
 

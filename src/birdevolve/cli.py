@@ -6,6 +6,7 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import sys
 import threading
 import time
@@ -13,9 +14,10 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import evaluate, failures, prompts
+from . import evaluate, failures, linking, prompts
 from .builtin_agent import BuiltinAgent, Playbook
 from .data import SPLITS, db_file, load
+from .db import render_schema
 from .hermes_agent import HermesAgent
 from .llm import LLM, InfraError
 
@@ -60,7 +62,7 @@ def copy_state(agent_cls, source: Path, target: Path) -> None:
             shutil.copy2(src, dst)
 
 
-def feedback(learn: str, solved: dict, verdict: dict, gold: str) -> str | None:
+def feedback(learn: str, solved: dict, verdict: dict, gold: str, left_out: list[str] | None = None) -> str | None:
     """What the agent may learn from, or None when there is nothing to learn."""
     failed = sum(not t["ok"] for t in solved["trace"])
     hint = failures.signal(solved["trace"])
@@ -75,10 +77,22 @@ def feedback(learn: str, solved: dict, verdict: dict, gold: str) -> str | None:
     elif learn == "gold":
         if not verdict["correct"]:
             return (f"The submitted query is WRONG ({verdict['why']}). Likely category: "
-                    f"{verdict['category']}. The reference query is:\n{gold}")
+                    f"{verdict['category']}. The reference query is:\n{gold}"
+                    + (f"\nThe schema selection before the query left out: {', '.join(left_out)}."
+                       if left_out else ""))
         if failed:
             return f"The submitted query is correct, but {failed} attempt(s) failed on the way." + hint
     return None
+
+
+def left_out(path: Path, selection: dict | None, gold: str) -> list[str] | None:
+    """What the gold query needs and the selection missed; None when that is unknown."""
+    if not selection or selection["chosen"] is None:
+        return None
+    try:
+        return linking.missing(selection["chosen"], failures.touches(path, gold, 5)["columns"])
+    except (sqlite3.Error, sqlite3.Warning):
+        return None
 
 
 def make_agent(args, shard: Path):
@@ -87,8 +101,11 @@ def make_agent(args, shard: Path):
         return HermesAgent(shard, args.base_url, args.model, args.api_key, args.context_length,
                            args.max_turns, args.max_tokens, args.sql_timeout, args.agent_timeout,
                            use_memory, args.temperature)
-    llm = LLM(args.base_url, args.model, args.api_key, args.temperature, args.max_tokens)
-    return BuiltinAgent(shard, llm, args.attempts, args.sql_timeout, use_memory)
+    return BuiltinAgent(shard, make_llm(args), args.attempts, args.sql_timeout, use_memory)
+
+
+def make_llm(args) -> LLM:
+    return LLM(args.base_url, args.model, args.api_key, args.temperature, args.max_tokens)
 
 
 def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: threading.Event) -> None:
@@ -106,6 +123,7 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             copy_state(cls, frozen, shard)
     done = {r["qid"] for r in read_records(run) if not r.get("infra")}
     agent = make_agent(args, shard)
+    selector = make_llm(args) if args.schema == "select" else None
     failures_in_a_row = 0
     for q in questions:
         if stop.is_set():
@@ -114,10 +132,13 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             continue
         path = db_file(db_root, q.db_id)
         evidence = "" if args.no_evidence else q.evidence
-        started, infra = time.monotonic(), None
+        started, infra, selection = time.monotonic(), None, None
         for _ in range(2):
             try:
-                solved, infra = agent.solve(q.question, evidence, path), None
+                if selector and selection is None:
+                    selection = linking.select(selector, q.question, evidence, path, agent.schema_lessons())
+                schema = selection["text"] if selection else render_schema(path)
+                solved, infra = agent.solve(q.question, evidence, path, schema), None
                 break
             except InfraError as exc:
                 infra = str(exc)
@@ -127,11 +148,13 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
             verdict = {"correct": False, "why": "agent failure"}
         verdict["category"] = None if verdict["correct"] else failures.diagnose(
             path, solved["sql"], q.gold, verdict["why"])
+        gaps = left_out(path, selection, q.gold)
         # Stored before learning: a crash must never let a question be answered again
         # by an agent that has already seen its feedback.
         append(results, {
             "qid": q.qid, "db_id": q.db_id, "difficulty": q.difficulty, "sql": solved["sql"],
-            **verdict, "infra": infra, "attempts": len(solved["trace"]), "tokens": solved["tokens"],
+            **verdict, "infra": infra, "attempts": len(solved["trace"]), "tokens": solved["tokens"] + (selection["tokens"] if selection else 0),
+            "schema_chosen": selection and selection["chosen"], "schema_missing": gaps,
             "seconds": round(time.monotonic() - started, 1), "trace": solved["trace"],
         })
         say(f"[{key}] {q.qid} {'OK' if verdict['correct'] else verdict['why'][:100]}")
@@ -145,7 +168,7 @@ def run_shard(args, run: Path, key: str, questions: list, db_root: Path, stop: t
                 raise RuntimeError(f"{failures_in_a_row} agent failures in a row in {key}; last: {infra}")
             continue
         failures_in_a_row = 0
-        text = feedback(args.learn, solved, verdict, q.gold)
+        text = feedback(args.learn, solved, verdict, q.gold, gaps)
         if text:
             try:
                 learned = agent.reflect(prompts.experience(
@@ -268,6 +291,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--learn", choices=["off", "execution", "gold"], default="execution",
                    help="off: fixed agent; execution: learn from SQL errors and empty results only; "
                         "gold: after answering, also learn from the reference query")
+    p.add_argument("--schema", choices=["full", "select"], default="full",
+                   help="select: an extra model call first picks the relevant tables and columns; "
+                        "the rest is then shown by name only")
     p.add_argument("--memory-scope", choices=["db", "global"], default="db",
                    help="db: one memory per database, solved in parallel; global: one memory, sequential")
     p.add_argument("--memory-from", metavar="RUN", help="start from what an earlier run learned; "
