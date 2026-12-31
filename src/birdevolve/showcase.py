@@ -1,4 +1,4 @@
-"""The failure matrix as one self-contained HTML page and as Markdown."""
+"""The failure matrix and the growth report, as self-contained HTML pages and as text."""
 from __future__ import annotations
 
 from html import escape
@@ -195,13 +195,94 @@ def sections(r: dict) -> list[tuple[str, str, str]]:
     return out
 
 
+def _growth_headline(g: dict) -> str:
+    t, first, last = g["trend"], g["accuracy"][0], g["accuracy"][-1]
+    change = (f"Accuracy goes from {first:.1f}% without experience" if g["steps"][0] == 0 else
+              f"Accuracy goes from {first:.1f}% after {g['steps'][0]} questions")
+    change += f" to {last:.1f}% after {g['steps'][-1]}. "
+    if t["p"] >= 0.05:
+        return change + f"A trend across databases is not shown (p = {_p(t['p'])})."
+    return change + (f"It {'rises' if t['slope'] > 0 else 'falls'} with experience across databases "
+                     f"({t['up']} up, {t['down']} down, p {'' if t['p'] < 0.001 else '= '}{_p(t['p'])}).")
+
+
+def _growth_chart(g: dict) -> str:
+    steps, mean = g["steps"], g["accuracy"]
+    values = [v for line in g["per_seed"].values() for v in line]
+    low, high = 5 * (min(values) // 5), 5 * (max(values) // 5 + 1)
+    width, height, left, top = 720, 260, 44, 14
+
+    def x(step: int) -> float:
+        return left + 20 + (width - 40) * (step - steps[0]) / (steps[-1] - steps[0])
+
+    def y(v: float) -> float:
+        return top + height * (high - v) / (high - low)
+
+    out = [f'<div class=scroll><svg width={left + width + 60} height={top + height + 48} role=img '
+           'aria-label="Accuracy by number of training questions">']
+    tick = int(low)
+    while tick <= high:
+        out.append(f'<line x1={left} x2={left + width} y1={y(tick):.1f} y2={y(tick):.1f} stroke="var(--grid)"/>'
+                   f'<text x={left - 8} y={y(tick) + 4:.1f} text-anchor=end>{tick}%</text>')
+        tick += 5 if high - low <= 25 else 10
+    if len(g["per_seed"]) > 1:
+        for line in g["per_seed"].values():
+            out.append('<polyline points="' + " ".join(f"{x(s):.1f},{y(v):.1f}" for s, v in zip(steps, line))
+                       + '" fill=none stroke="var(--axis)" stroke-width=1.5 />')
+    out.append('<polyline points="' + " ".join(f"{x(s):.1f},{y(v):.1f}" for s, v in zip(steps, mean))
+               + '" fill=none stroke="var(--new)" stroke-width=2.5 />')
+    for i, (s, v) in enumerate(zip(steps, mean)):
+        seeds = "\n".join(f"seed {k}: {line[i]:.1f}%" for k, line in g["per_seed"].items())
+        out.append(f'<circle cx={x(s):.1f} cy={y(v):.1f} r=5 fill="var(--new)" stroke="var(--surface)" stroke-width=2 />'
+                   f'<rect x={x(s) - 16:.1f} y={top} width=32 height={height} fill=transparent tabindex=0 '
+                   f'data-tip="after {s} questions: {v:.1f}%\n{escape(seeds)}" />'
+                   f'<text x={x(s):.1f} y={top + height + 20} text-anchor=middle>{s}</text>')
+    out.append(f'<text x={left + width / 2} y={top + height + 42} text-anchor=middle>'
+               "Training questions learned from</text></svg></div>"
+               '<div class=key><span><i style="background:var(--new)"></i>mean</span>')
+    if len(g["per_seed"]) > 1:
+        out.append('<span><i style="background:var(--axis)"></i>single learning runs</span>')
+    return "".join(out) + "</div>"
+
+
+def growth_html(g: dict, title: str, summary: str, notes: list[str]) -> str:
+    steps = [str(s) for s in g["steps"]]
+    failures = [[m, *(f"{v:.1f}" for v in r["rates"]), f"{r['down']} / {r['up']}", _p(r["p_adjusted"]),
+                 VERDICTS[r["verdict"]]] for m, r in g["modes"].items()]
+    parts = [
+        ("Accuracy by experience",
+         "The memory is frozen after a number of training questions and then tested. Every point uses the same "
+         "test questions.", _growth_chart(g)),
+        ("Which failures fade with experience?",
+         "Failures per 100 test questions after learning from the given number of training questions. The verdict "
+         "tests the trend across databases, corrected for the number of failure modes.",
+         _table(["Failure mode", *steps, "Databases fewer / more", "p", "Verdict"], failures)),
+        ("Accuracy by database", "In percent, by number of training questions.",
+         _table(["Database", *steps, "Last minus first"],
+                [[db, *(f"{v:.1f}" for v in line), f"{line[-1] - line[0]:+.1f}"] for db, line in g["by_db"].items()])),
+    ]
+    return page(title, _growth_headline(g), summary, parts, notes)
+
+
+def growth_text(g: dict, summary: str, notes: list[str]) -> str:
+    lines = [_growth_headline(g), summary, "", f"{'questions learned':<18}" + "".join(f"{s:>8}" for s in g["steps"]),
+             f"{'accuracy %':<18}" + "".join(f"{v:8.1f}" for v in g["accuracy"]), "", "failures per 100:"]
+    for mode, r in g["modes"].items():
+        lines.append(f"{mode:<18}" + "".join(f"{v:8.1f}" for v in r["rates"]) + f"  {VERDICTS[r['verdict']]}")
+    return "\n".join([*lines, "", *notes])
+
+
 def html(r: dict, title: str) -> str:
-    parts = "".join(f"<section><h2>{escape(h)}</h2><p class=sub>{escape(t)}</p>{body}</section>"
-                    for h, t, body in sections(r))
-    notes = "".join(f"<p class=sub>{escape(n)}</p>" for n in r["notes"])
+    return page(title, _headline(r["failures"]), r["summary"], sections(r), r["notes"])
+
+
+def page(title: str, headline: str, summary: str, parts: list[tuple[str, str, str]], remarks: list[str]) -> str:
+    body = "".join(f"<section><h2>{escape(h)}</h2><p class=sub>{escape(t)}</p>{content}</section>"
+                   for h, t, content in parts)
+    notes = "".join(f"<p class=sub>{escape(n)}</p>" for n in remarks)
     return (f"<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
             f"<title>{escape(title)}</title><style>{STYLE}</style><body class=viz><main><h1>{escape(title)}</h1>"
-            f"<p>{escape(_headline(r['failures']))}</p><p class=sub>{escape(r['summary'])}</p>{parts}{notes}</main>"
+            f"<p>{escape(headline)}</p><p class=sub>{escape(summary)}</p>{body}{notes}</main>"
             f"<div id=tip role=status></div><script>{SCRIPT}</script></body></html>")
 
 

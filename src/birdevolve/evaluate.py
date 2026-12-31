@@ -40,6 +40,17 @@ def score(db_path: str | Path, predicted: str, gold: str, timeout: float = 30.0)
     return {"correct": ok, "why": "ok" if ok else "wrong result"}
 
 
+MAX_TRIES = 3
+
+
+def pending(record: dict) -> bool:
+    """The agent or server failed on this question, and it will be tried again on resume.
+
+    After MAX_TRIES jobs the failure stands and counts as a wrong answer.
+    """
+    return bool(record.get("infra")) and record.get("tries", 1) < MAX_TRIES
+
+
 def _rate(rows: list[dict]) -> str:
     good = sum(r["correct"] for r in rows)
     return f"{good:5d}/{len(rows):<5d} {100 * good / len(rows):6.2f}%"
@@ -68,8 +79,9 @@ def summary(records: list[dict], total: int | None = None) -> str:
                         ("schema selection has gaps", [r for r in judged if r["schema_missing"]])):
         if rows:
             lines.append(f"{label:<29} {_rate(rows)}")
-    if total is not None and len(records) < total:
-        lines.append(f"INCOMPLETE: {len(records)} of {total} questions done; not a benchmark score yet")
+    done = sum(not pending(r) for r in records)
+    if total is not None and done < total:
+        lines.append(f"INCOMPLETE: {done} of {total} questions done; not a benchmark score yet")
     return "\n".join(lines)
 
 

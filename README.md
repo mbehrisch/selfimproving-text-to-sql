@@ -55,13 +55,7 @@ are listed in `slurm/env.sh`. Slurm options can be given to `sbatch`, for exampl
 With `gold`, every question is still answered before its reference query is shown. The score is
 therefore a valid online-learning result, but it is **not comparable with the BIRD leaderboard**.
 Related questions about the same database can profit from each other. For a comparable number, learn on
-the training split and then freeze the memory:
-
-```bash
-bash slurm/download_data.sh train
-sbatch slurm/run.sbatch --name learn --split train --learn gold --memory-scope global --limit 500 --seed 1
-sbatch slurm/run.sbatch --name frozen --learn off --memory-from runs/learn --memory-scope global --workers 1
-```
+the training questions and test the frozen memory, as in [Checkpoints](#checkpoints-does-experience-carry-over).
 
 `--memory-scope db` (the default) keeps one memory per database and solves databases in parallel.
 `global` keeps one memory for everything and runs one question at a time.
@@ -165,15 +159,42 @@ $BIRD matrix --base ... --new ... --labels runs/labels.csv
 
 Runs made before this feature lack the data for the curve and retrieval parts.
 
+## Checkpoints: does experience carry over?
+
+```bash
+bash slurm/download_data.sh train                     # once: training questions and databases
+bash slurm/checkpoints.sh                             # show the plan and maximum cost
+SEEDS="1 2 3" bash slurm/checkpoints.sh --submit      # repeat to resume
+bash slurm/checkpoints.sh --score                     # learning curve in runs/ckpt-hermes.html
+```
+
+The agent learns on 500 training questions and keeps a copy of its memory after 0, 100, 250 and 500. Each
+copy is then frozen and tested on the same Mini-Dev questions. The 69 training databases and the 11 test
+databases do not overlap, and no test answer is ever shown to the agent, so a rising curve means that
+experience carries over to unseen databases. Checkpoint 0 is the fair baseline: same prompts and tools, empty
+memory.
+
+- Learning uses `train-filtered`, BIRD's own selection of 6,601 training questions with checked gold queries.
+- Learning is one question at a time, because it builds one memory. Testing runs databases in parallel.
+- Tests wait for their learning run. If that hits its time limit, Slurm cancels them; submit again to resume.
+- The claim rests on one trend test across databases. In a simulation with three seeds it raised a false alarm
+  in 6% of cases and found a gain of about 5 points in 84%.
+
+`bird matrix --base runs/ckpt-hermes-test0-s* --new runs/ckpt-hermes-test500-s*` shows which failures changed.
+
 ## Data and scoring
 
 - `--split minidev` (default): 500 questions, October 2026 release, pinned by revision and checksum.
   Scores are not comparable with results on the 2024 or 2025 Mini-Dev.
+- `--split train-filtered` and `train`: questions to learn from, see above.
 - `--split dev`: 1,534 questions, the June 2024 archive. Gold queries 518 and 701 took more than 45
   seconds in our check, so they count as wrong under BIRD's 30 second limit.
 - Execution accuracy follows the official script: the set of predicted rows must equal the set of gold
   rows, with one 30 second limit for both queries. Runs also write `predict_<split>.json` in the format
   of the official evaluation scripts.
+
+A question on which the agent or server fails is tried again when the run is resumed, in up to three jobs.
+After that it counts as wrong.
 
 Each run directory holds `config.json`, `report.txt` and one folder per memory under `shards/`.
 There, `results.jsonl` has every attempt, `learning.jsonl` every change to the memory, and

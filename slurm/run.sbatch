@@ -52,7 +52,7 @@ vllm_pid=$!
 extra=()
 databases="$(find "$BIRD_DATA/dev" -type d -name dev_databases -not -path '*__MACOSX*' | head -1)"
 case " $* " in
-    *" train "*|*"=train "*) ;;
+    *" train"*|*"=train"*) ;;
     *) if [ -n "$databases" ]; then
            fast="$(mktemp -d /dev/shm/bird.XXXXXX)"
            cp -R "$databases/." "$fast/"
