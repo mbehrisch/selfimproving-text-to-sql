@@ -14,7 +14,6 @@ import sys
 from pathlib import Path
 
 from . import prompts
-from .db import render_schema
 from .llm import InfraError, extract_sql
 
 # Leaves room for the conversation in a 64k context; larger schemas are explored with tools.
@@ -97,12 +96,19 @@ class HermesAgent:
                         "error": f"exit {code}: {log.read()[-500:]}"}
         return json.loads(output.read_text("utf-8"))
 
-    def solve(self, question: str, evidence: str, db_path: Path) -> dict:
+    def schema_lessons(self) -> str:
+        """Memory entries that Hermes marked [schema]; it separates entries with a section sign."""
+        path = self.home / "memories" / "MEMORY.md"
+        if not self.use_memory or not path.exists():
+            return ""
+        entries = path.read_text("utf-8", "replace").split("\n§\n")
+        return "\n".join(e.strip() for e in entries if e.strip().lower().startswith("[schema]"))
+
+    def solve(self, question: str, evidence: str, db_path: Path, schema: str) -> dict:
         log = self.work / "trace.jsonl"
         log.unlink(missing_ok=True)
         (self.work / "task.json").write_text(json.dumps(
             {"db": str(db_path.resolve()), "log": str(log), "sql_timeout": self.sql_timeout}), "utf-8")
-        schema = render_schema(db_path)
         if len(schema) > MAX_SCHEMA_CHARS:
             schema = "(large: explore it with list_tables and describe)"
         intro = prompts.RULES + (

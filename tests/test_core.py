@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from birdevolve import db, evaluate, failures
+from birdevolve import db, evaluate, failures, linking
 from birdevolve.builtin_agent import MAX_PER_CATEGORY, Playbook
 from birdevolve.cli import feedback, main, read_records
 from birdevolve.data import db_file, load
@@ -139,6 +139,46 @@ def test_builtin_repairs_learns_and_resumes(data, tmp_path, model_server):
     assert run(data, tmp_path, model_server, "b", "--learn", "off",
                "--memory-from", str(tmp_path / "runs/a")) == 0
     assert {r["attempts"] for r in read_records(tmp_path / "runs" / "b")} == {1}
+
+
+def test_schema_selection_keeps_everything_visible(data):
+    columns = linking.column_names(hero(data))
+    chosen = linking.parse('Sure: {"HERO": ["Name", "invented"], "nope": ["x"]}', columns)
+    assert chosen == {"hero": ["name"]}
+    text = linking.render(hero(data), chosen)
+    assert "'A'" in text and "Marvel" not in text and '"publisher"' in text
+    assert linking.render(hero(data), {}).endswith('"hero"("id", "name", "height", "publisher")')
+    needed = failures.touches(hero(data), "SELECT name FROM hero WHERE height > 1", 5)["columns"]
+    assert linking.missing(chosen, needed) == ["hero.height"]
+    assert linking.parse("I cannot", columns) == {}
+
+
+@pytest.mark.parametrize("learn", ["execution", "gold"])
+def test_select_step(data, tmp_path, model_server, learn):
+    """The solver sees the selection, a schema error brings the full schema back, and what was
+    left out reaches the learner only in gold mode."""
+    seen = {"solve": [], "repair": [], "reflect": []}
+
+    def reply(body):
+        system, last = body["messages"][0]["content"], body["messages"][-1]["content"]
+        if "You prepare the work" in system:
+            return {"content": '{"hero": ["name"]}'}
+        if "maintain a playbook" in system:
+            seen["reflect"].append(last)
+            return {"content": "[]"}
+        first = len(body["messages"]) == 2
+        seen["solve" if first else "repair"].append(last)
+        return {"content": f"```sql\nSELECT {'wrong' if first else 'height'} FROM hero\n```"}
+
+    model_server.reply = reply
+    assert run(data, tmp_path, model_server, "s", "--schema", "select", "--learn", learn, "--db", "alpha") == 0
+    assert all("look relevant" in t and "height in cm" not in t for t in seen["solve"])
+    assert all("Full database schema" in t and "height in cm" in t for t in seen["repair"])
+    records = {r["qid"]: r for r in read_records(tmp_path / "runs" / "s")}
+    assert records["0"]["schema_missing"] == [] and records["1"]["schema_missing"] == ["hero.height"]
+    assert records["1"]["schema_chosen"] == {"hero": ["id", "name"]}
+    assert any("left out: hero.height" in t for t in seen["reflect"]) == (learn == "gold")
+    assert "schema selection has gaps" in (tmp_path / "runs/s/report.txt").read_text()
 
 
 def test_dead_server_stops_the_run_and_is_retried_on_resume(data, tmp_path, model_server, monkeypatch):

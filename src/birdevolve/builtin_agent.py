@@ -84,13 +84,16 @@ class BuiltinAgent:
         self.use_memory = use_memory
         self.playbook = Playbook(shard / "playbook.json")
 
-    def solve(self, question: str, evidence: str, db_path: Path) -> dict:
+    def schema_lessons(self) -> str:
+        return self.playbook.render("schema") if self.use_memory else ""
+
+    def solve(self, question: str, evidence: str, db_path: Path, schema: str) -> dict:
         system = prompts.RULES + "\nReply with one ```sql block."
         if self.use_memory and self.playbook.lessons:
             system += "\n\nLessons from earlier questions:\n" + self.playbook.render()
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": prompts.task(question, evidence, render_schema(db_path))},
+            {"role": "user", "content": prompts.task(question, evidence, schema)},
         ]
         trace, tokens, best = [], 0, ""
         for _ in range(self.attempts):
@@ -111,12 +114,16 @@ class BuiltinAgent:
                     break
             # Repeat the lessons on this kind of failure where they are needed.
             known = self.playbook.render(signal(trace[-1:])) if self.use_memory else ""
+            full = ""
+            if signal(trace[-1:]) == "schema" and schema != (everything := render_schema(db_path)):
+                # The selected part of the schema was not enough, so show all of it once.
+                full, schema = f"\n\nFull database schema:\n{everything}", everything
             messages += [
                 {"role": "assistant", "content": f"```sql\n{sql}\n```"},
                 {"role": "user", "content": (
                     f"{trace[-1]['result']}\n\nFix the query. If you are sure that an empty result "
                     "is right, repeat the same query. Reply with one ```sql block."
-                    + (f"\n\nLessons on this kind of failure:\n{known}" if known else ""))},
+                    + (f"\n\nLessons on this kind of failure:\n{known}" if known else "") + full)},
             ]
         return {"sql": best or trace[-1]["sql"], "trace": trace, "tokens": tokens}
 

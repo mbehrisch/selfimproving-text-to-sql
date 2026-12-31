@@ -63,6 +63,11 @@ def summary(records: list[dict], total: int | None = None) -> str:
     if kinds:
         lines.append("failure categories (assigned by rules, approximate):")
         lines += [f"  {name:<27} {n:5d}" for name, n in kinds.most_common()]
+    judged = [r for r in records if r.get("schema_missing") is not None]
+    for label, rows in (("schema selection complete", [r for r in judged if not r["schema_missing"]]),
+                        ("schema selection has gaps", [r for r in judged if r["schema_missing"]])):
+        if rows:
+            lines.append(f"{label:<29} {_rate(rows)}")
     if total is not None and len(records) < total:
         lines.append(f"INCOMPLETE: {len(records)} of {total} questions done; not a benchmark score yet")
     return "\n".join(lines)

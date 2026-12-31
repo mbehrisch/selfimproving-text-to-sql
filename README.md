@@ -97,6 +97,22 @@ $BIRD lessons runs/hermes-exec                    # what was learned, by categor
 $BIRD compare runs/hermes-off runs/hermes-exec    # also shows failures by category
 ```
 
+## Schema selection
+
+With `--schema select`, an extra model call first picks the tables and columns a question needs. The SQL
+step then sees those with their meaning and example values, and all other columns by name only, so a wrong
+choice hides nothing. Lessons filed under `schema` are given to this step. After an unknown table or
+column, `builtin` gets the full schema back; `hermes` can look up any table with its tools.
+
+```bash
+sbatch slurm/run.sbatch --name hermes-select --agent hermes --learn execution --schema select
+$BIRD compare runs/hermes-exec runs/hermes-select
+```
+
+The report splits accuracy by whether the selection contained every column the gold query reads. The agent
+is told what was left out only with `--learn gold`. The default is `--schema full`, because the benefit
+has not been measured with a real model.
+
 ## Data and scoring
 
 - `--split minidev` (default): 500 questions, October 2026 release, pinned by revision and checksum.
@@ -138,7 +154,8 @@ which were read off the machine. `slurm/doctor.sh` checks the ones that matter. 
 
 [CROW-SQL](https://github.com/GameModes/CROW-SQL) gives its agent the last five failed queries for the
 current database. This project takes over that idea and extends it: failures become general lessons that
-persist, can be edited or removed, and can be carried to another run. No CROW-SQL code is used.
+persist, can be edited or removed, and can be carried to another run. The schema
+selection step follows its "senior agent". No CROW-SQL code is used.
 
 ## Development
 

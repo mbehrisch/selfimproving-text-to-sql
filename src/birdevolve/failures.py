@@ -59,7 +59,7 @@ def signal(trace: list[dict]) -> str | None:
     return None if trace else "no_answer"
 
 
-def _shape(db_path: str | Path, sql: str, timeout: float) -> dict:
+def touches(db_path: str | Path, sql: str, timeout: float) -> dict:
     """What a query touches, as reported by SQLite's own compiler instead of a SQL parser."""
     known = {t.lower() for t in tables(db_path)}
     columns, functions = set(), set()
@@ -94,7 +94,7 @@ def diagnose(db_path: str | Path, predicted: str, gold: str, why: str, timeout: 
     if why != "wrong result":
         return "no_answer" if why == "agent failure" else from_error(why)
     try:
-        mine, reference = (_shape(db_path, sql, timeout) for sql in (predicted, gold))
+        mine, reference = (touches(db_path, sql, timeout) for sql in (predicted, gold))
     except (sqlite3.Error, sqlite3.Warning, ValueError):
         return UNCLEAR
     if mine["width"] != reference["width"]:

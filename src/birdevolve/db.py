@@ -110,7 +110,8 @@ def _descriptions(db_path: Path, table: str) -> dict[str, str]:
     return out
 
 
-def describe_table(db_path: str | Path, table: str, samples: int = 3) -> str:
+def describe_table(db_path: str | Path, table: str, samples: int = 3, only: set[str] | None = None) -> str:
+    """With `only`, the remaining columns are listed by name without details."""
     db_path = Path(db_path)
     with closing(connect(db_path, time.monotonic() + 30)) as conn:
         conn.text_factory = lambda b: b.decode("utf-8", "replace")
@@ -121,6 +122,8 @@ def describe_table(db_path: str | Path, table: str, samples: int = 3) -> str:
         notes = _descriptions(db_path, table)
         lines = [f"TABLE {quote(table)}"]
         for _, name, ctype, _, _, pk in columns:
+            if only is not None and name not in only:
+                continue
             line = f"  {quote(name)} {ctype}{' PRIMARY KEY' if pk else ''}"
             if note := notes.get(name.strip().lower()):
                 line += f" -- {note}"
@@ -133,6 +136,9 @@ def describe_table(db_path: str | Path, table: str, samples: int = 3) -> str:
                 if rows:
                     line += " | e.g. " + ", ".join(repr(_cell(r[0], 40)) for r in rows)
             lines.append(line)
+        others = [quote(c[1]) for c in columns if only is not None and c[1] not in only]
+        if others:
+            lines.append("  other columns: " + ", ".join(others))
         for fk in keys:
             target = f"{quote(fk[2])}({quote(fk[4])})" if fk[4] else quote(fk[2])
             lines.append(f"  FOREIGN KEY {quote(fk[3])} -> {target}")
